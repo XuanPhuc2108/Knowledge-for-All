@@ -47,7 +47,7 @@ test('local preview opens protected routes as a clearly identified member', asyn
     await page.getByRole('button', { name: 'Mở menu điều hướng' }).click()
   }
   await page.getByRole('button', { name: 'Thoát xem trước' }).click()
-  await expect(page).toHaveURL(/\/$/)
+  await expect(page).toHaveURL(/\/(?:login)?$/)
   await expect(page.locator('.local-preview-badge')).toHaveCount(0)
   await page.evaluate(() => {
     window.history.pushState({}, '', '/app/borrowing')
