@@ -34,6 +34,7 @@ const ModerationPage = lazy(() => import('../pages/ModerationPage').then((m) => 
 const RequestsPage = lazy(() => import('../pages/RequestsPage').then((m) => ({ default: m.RequestsPage })))
 const BorrowingPage = lazy(() => import('../pages/BorrowingPage').then((m) => ({ default: m.BorrowingPage })))
 const ChatPage = lazy(() => import('../pages/ChatPage').then((m) => ({ default: m.ChatPage })))
+const SchedulePage = lazy(() => import('../pages/SchedulePage').then((m) => ({ default: m.SchedulePage })))
 
 function Loading() {
   return (
@@ -202,6 +203,14 @@ export function AppRoutes({ onInitialRouteReady }: { onInitialRouteReady: () => 
               element={
                 <PageTransition>
                   <BorrowingPage />
+                </PageTransition>
+              }
+            />
+            <Route
+              path="schedule"
+              element={
+                <PageTransition>
+                  <SchedulePage />
                 </PageTransition>
               }
             />

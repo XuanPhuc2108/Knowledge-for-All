@@ -12,9 +12,11 @@ import type { ExchangeRequest } from '../types/book'
 
 const STATUS_LABELS: Record<ExchangeRequest['status'], string> = {
   pending: 'Đang chờ phản hồi',
-  accepted: 'Đã đồng ý',
+  counteroffer: 'Đã gửi đề nghị mới',
+  accepted: 'Chờ đặt lịch',
   rejected: 'Chưa thể kết nối',
   cancelled: 'Đã hủy',
+  expired: 'Đã hết hạn',
   completed: 'Đã hoàn tất',
 }
 
@@ -29,6 +31,9 @@ export function RequestsPage() {
   const [error, setError] = useState<string | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [eligibleBooks, setEligibleBooks] = useState<Array<{ id: string; title: string }>>([])
+  const [counterofferRequestId, setCounterofferRequestId] = useState<string | null>(null)
+  const [counterofferBookId, setCounterofferBookId] = useState('')
   const [reviewTarget, setReviewTarget] = useState<ExchangeRequest | null>(null)
   const [reviewSaving, setReviewSaving] = useState(false)
   const isSupabase = getAdapterMode() === 'supabase'
@@ -66,6 +71,21 @@ export function RequestsPage() {
     return () => { cancelled = true }
   }, [refreshKey, userId])
 
+  useEffect(() => {
+    if (!userId) return
+    let cancelled = false
+    void getAdapter().getMyBooks(userId, 100, 0)
+      .then((books) => {
+        if (!cancelled) setEligibleBooks(
+          books
+            .filter((book) => book.status === 'available' && book.exchangeType === 'exchange')
+            .map((book) => ({ id: book.id, title: book.title })),
+        )
+      })
+      .catch((cause) => console.warn('Unable to load eligible counteroffer books', cause))
+    return () => { cancelled = true }
+  }, [userId])
+
   const counts = useMemo(() => ({
     pending: requests.filter((request) => request.status === 'pending' && request.ownerId === user?.id).length,
     active: requests.filter((request) => request.status === 'accepted').length,
@@ -85,6 +105,28 @@ export function RequestsPage() {
     } catch (cause) {
       console.error('Unable to update a book request', cause)
       showToast(userFacingError(cause, 'Chưa thể cập nhật lời nhắn. Hãy thử lại nha.'), 'error')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const submitCounteroffer = async (request: ExchangeRequest) => {
+    if (!counterofferBookId) {
+      showToast('Chọn cuốn sách thay thế để gửi đề nghị mới.', 'error')
+      return
+    }
+    setBusyId(request.id)
+    try {
+      await getAdapter().updateExchangeRequest(request.id, 'counteroffer', {
+        offeredBookId: counterofferBookId,
+      })
+      showToast('Đã gửi đề nghị sách thay thế.', 'success')
+      setCounterofferRequestId(null)
+      setCounterofferBookId('')
+      setRefreshKey((current) => current + 1)
+    } catch (cause) {
+      console.error('Unable to submit exchange counteroffer', cause)
+      showToast(userFacingError(cause, 'Chưa thể gửi đề nghị thay thế.'), 'error')
     } finally {
       setBusyId(null)
     }
@@ -179,6 +221,13 @@ export function RequestsPage() {
                       {isOwner ? 'Đề nghị từ' : 'Bạn đã gửi đến'} <strong className="text-text-primary">{otherName ?? 'thành viên'}</strong>
                       {request.exchangeType && ` · ${EXCHANGE_LABELS[request.exchangeType]}`}
                     </p>
+                    {request.offeredBookTitle && (
+                      <p className="mt-2 text-sm text-text-primary">
+                        <span className="text-text-muted">Đổi:</span> {request.offeredBookTitle}
+                        <span className="mx-2 text-text-muted">↔</span>
+                        {request.bookTitle ?? 'Cuốn được yêu cầu'}
+                      </p>
+                    )}
                   </div>
                   <span className="inline-flex items-center gap-1.5 text-xs text-text-muted">
                     <Clock3 aria-hidden="true" className="h-3.5 w-3.5" />
@@ -237,6 +286,31 @@ export function RequestsPage() {
                         <Check aria-hidden="true" className="h-4 w-4" /> Đồng ý
                       </Button>
                       <Button size="sm" variant="outline" disabled={busyId === request.id} onClick={() => void runAction(request, 'reject', 'Đã cập nhật lời đề nghị.')}>
+                        <X aria-hidden="true" className="h-4 w-4" /> Từ chối
+                      </Button>
+                      {counterofferRequestId === request.id ? (
+                        <div className="flex w-full flex-wrap items-end gap-2 rounded-xl border border-glass/10 p-3 sm:max-w-md">
+                          <label className="flex-1 text-xs text-text-muted">
+                            Cuốn thay thế
+                            <select value={counterofferBookId} onChange={(event) => setCounterofferBookId(event.target.value)} className="field-control mt-1">
+                              <option value="">Chọn cuốn của bạn</option>
+                              {eligibleBooks.map((book) => <option key={book.id} value={book.id}>{book.title}</option>)}
+                            </select>
+                          </label>
+                          <Button size="sm" variant="outline" disabled={busyId === request.id} onClick={() => void submitCounteroffer(request)}>Gửi đề nghị mới</Button>
+                          <Button size="sm" variant="ghost" onClick={() => setCounterofferRequestId(null)}>Hủy</Button>
+                        </div>
+                      ) : (
+                        <Button size="sm" variant="ghost" onClick={() => setCounterofferRequestId(request.id)}>Đề nghị cuốn khác</Button>
+                      )}
+                    </>
+                  )}
+                  {!isOwner && request.status === 'counteroffer' && (
+                    <>
+                      <Button size="sm" disabled={busyId === request.id} onClick={() => void runAction(request, 'accept', 'Đã đồng ý đề nghị thay thế.')}>
+                        <Check aria-hidden="true" className="h-4 w-4" /> Đồng ý đề nghị thay thế
+                      </Button>
+                      <Button size="sm" variant="outline" disabled={busyId === request.id} onClick={() => void runAction(request, 'reject', 'Đã từ chối đề nghị thay thế.')}>
                         <X aria-hidden="true" className="h-4 w-4" /> Từ chối
                       </Button>
                     </>

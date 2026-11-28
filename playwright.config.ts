@@ -21,6 +21,13 @@ export default defineConfig({
         hasTouch: true,
       },
     },
+    {
+      name: 'webkit',
+      use: {
+        ...devices['Desktop Safari'],
+        viewport: { width: 1280, height: 720 },
+      },
+    },
   ],
   webServer: process.env.E2E_BASE_URL
     ? undefined

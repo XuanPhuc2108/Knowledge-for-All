@@ -44,6 +44,8 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
   const [requestMessage, setRequestMessage] = useState('')
   const [requesting, setRequesting] = useState(false)
   const [requestError, setRequestError] = useState<string | null>(null)
+  const [offeredBookId, setOfferedBookId] = useState('')
+  const [eligibleExchangeBooks, setEligibleExchangeBooks] = useState<Book[]>([])
   const [relatedBooks, setRelatedBooks] = useState<Book[]>([])
   const [memberTrust, setMemberTrust] = useState<MemberTrust | null>(null)
   const [memberReviews, setMemberReviews] = useState<CommunityReview[]>([])
@@ -126,6 +128,21 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
   }, [ownerId])
 
   useEffect(() => {
+    if (!user) {
+      return
+    }
+    let cancelled = false
+    void getAdapter().getMyBooks(user.id, 100, 0)
+      .then((books) => {
+        if (!cancelled) setEligibleExchangeBooks(
+          books.filter((book) => book.status === 'available' && book.exchangeType === 'exchange'),
+        )
+      })
+      .catch((cause) => console.warn('Unable to load eligible exchange books', cause))
+    return () => { cancelled = true }
+  }, [user])
+
+  useEffect(() => {
     if (!displayedBook || !publicMode) return
     const previousTitle = document.title
     const description = displayedBook.description.trim().slice(0, 160)
@@ -205,11 +222,16 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
       setRequestError('Lời nhắn cần có từ 10 đến 1000 ký tự.')
       return
     }
+    if (displayedBook.exchangeType === 'exchange' && !offeredBookId) {
+      setRequestError('Chọn một cuốn sách của bạn để đề xuất trao đổi.')
+      return
+    }
     setRequestError(null)
     setRequesting(true)
     try {
       const request = await getAdapter().createExchangeRequest(user.id, {
         bookId: displayedBook.id,
+        offeredBookId: displayedBook.exchangeType === 'exchange' ? offeredBookId : undefined,
         message,
       })
       showToast('Đã gửi lời đề nghị đến người đăng.', 'success')
@@ -250,32 +272,33 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
 
   return (
     <div className="book-detail-page relative isolate mx-auto max-w-5xl space-y-5">
-      {coverUrl && (
-        <div className="book-detail-ambient" data-cover-tone={ambientTone} aria-hidden="true">
-          <img
-            src={coverUrl}
-            alt=""
-            width={800}
-            height={1067}
-            loading="eager"
-            decoding="async"
-            onLoad={(event) => {
-              const luminance = readBookCoverLuminance(event.currentTarget)
-              if (luminance === null) {
-                setAmbientToneState(null)
-                return
-              }
-              setAmbientToneState({ src: coverUrl, tone: classifyBookCoverLuminance(luminance) })
-            }}
-          />
-        </div>
-      )}
       <button type="button" onClick={() => navigate(-1)} className="filter-chip mb-1 inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-sm">
         <ArrowLeft className="h-4 w-4" /> Quay lại
       </button>
       <article className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.9fr)]">
+        <div className="book-cover-stage relative isolate min-w-0">
+          {coverUrl && (
+            <div className="book-detail-ambient" data-cover-tone={ambientTone} aria-hidden="true">
+              <img
+                src={coverUrl}
+                alt=""
+                width={800}
+                height={1067}
+                loading="eager"
+                decoding="async"
+                onLoad={(event) => {
+                  const luminance = readBookCoverLuminance(event.currentTarget)
+                  if (luminance === null) {
+                    setAmbientToneState(null)
+                    return
+                  }
+                  setAmbientToneState({ src: coverUrl, tone: classifyBookCoverLuminance(luminance) })
+                }}
+              />
+            </div>
+          )}
         <div
-          className="book-cover-tilt glass-card relative overflow-hidden rounded-[1.5rem]"
+          className="book-cover-tilt glass-card relative z-10 overflow-hidden rounded-[1.5rem]"
           onPointerMove={handleCoverPointerMove}
           onPointerLeave={resetCoverTilt}
         >
@@ -293,6 +316,7 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
           ) : (
             <div className="flex aspect-[4/3] items-center justify-center bg-[rgb(var(--color-interactive-surface)/.7)] text-text-muted">Chưa có ảnh bìa</div>
           )}
+        </div>
         </div>
         <div className="glass-card rounded-[1.5rem] p-5 sm:p-7">
           <div className="mb-4 flex flex-wrap gap-2">
@@ -373,7 +397,8 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
             {isOwner && <Button variant="outline" onClick={() => navigate(`/app/my-books/${displayedBook.id}/edit`)}>Chỉnh sửa bài đăng</Button>}
             {user && !isOwner && displayedBook.status === 'available' && (
               <Button onClick={() => { setRequestError(null); setRequestOpen(true) }}>
-                <MessageCircle aria-hidden="true" className="h-4 w-4" /> Gửi lời đề nghị
+                <MessageCircle aria-hidden="true" className="h-4 w-4" />
+                {displayedBook.exchangeType === 'exchange' ? 'Đề xuất trao đổi' : 'Gửi lời đề nghị'}
               </Button>
             )}
             {!user && displayedBook.status === 'available' && (
@@ -499,6 +524,31 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
             <h2 id="request-title" className="text-lg font-bold text-text-primary">Gửi lời đề nghị</h2>
             <p className="mt-1 text-sm text-text-muted">Giới thiệu ngắn gọn bạn muốn kết nối ra sao về “{displayedBook.title}”.</p>
             <form onSubmit={(event) => void submitRequest(event)} className="mt-4 space-y-4">
+              {displayedBook.exchangeType === 'exchange' && (
+                <div>
+                  <label htmlFor="offered-book" className="block text-sm font-medium text-text-primary">Cuốn sách bạn sẽ trao đổi</label>
+                  {eligibleExchangeBooks.length > 0 ? (
+                    <select
+                      id="offered-book"
+                      value={offeredBookId}
+                      onChange={(event) => setOfferedBookId(event.target.value)}
+                      required
+                      className="field-control mt-1.5"
+                    >
+                      <option value="">Chọn một cuốn sách của bạn</option>
+                      {eligibleExchangeBooks.map((book) => (
+                        <option key={book.id} value={book.id}>
+                          {book.title}{book.author ? ` - ${book.author}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <p className="mt-2 rounded-xl border border-accent-yellow/20 bg-accent-yellow/[0.06] p-3 text-sm text-text-muted">
+                      Bạn cần có ít nhất một cuốn ở trạng thái “Trao đổi” trong Sách của tôi.
+                    </p>
+                  )}
+                </div>
+              )}
               <label htmlFor="request-message" className="block text-sm font-medium text-text-primary">
                 Lời nhắn
                 <textarea

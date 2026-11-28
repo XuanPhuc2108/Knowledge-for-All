@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { BookOpen, HandHeart, Home, Inbox, MapPin, Plus, Settings, ShieldAlert, User } from 'lucide-react'
+import { BookOpen, CalendarDays, HandHeart, Home, Inbox, MapPin, Plus, Settings, ShieldAlert, User } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuthState'
@@ -14,6 +14,7 @@ const SIDEBAR_LINKS = [
   { to: '/app/nearby', icon: MapPin, label: 'Gần bạn' },
   { to: '/app/my-books', icon: BookOpen, label: 'Sách của tôi' },
   { to: '/app/borrowing', icon: HandHeart, label: 'Tìm mượn sách' },
+  { to: '/app/schedule', icon: CalendarDays, label: 'Lịch của tôi' },
   { to: '/app/requests', icon: Inbox, label: 'Lời nhắn' },
   { to: '/app/profile', icon: User, label: 'Hồ sơ' },
   { to: '/app/settings', icon: Settings, label: 'Cài đặt' },

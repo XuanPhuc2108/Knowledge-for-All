@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from './useAuthState'
 import { getAdapter, type BookCreateProgress } from '../lib/dataAdapter'
 import { haversineDistance } from '../lib/geo'
-import type { Book, BookWithDistance, CreateBookInput, UpdateBookInput } from '../types/book'
+import type { Book, BookWithDistance, BookCatalogFilters, CreateBookInput, UpdateBookInput } from '../types/book'
 
 interface CachedBookListing {
   books: Book[]
@@ -14,8 +14,8 @@ const BOOK_LIST_CACHE_TTL_MS = 90_000
 const BOOK_LIST_CACHE_MAX_ENTRIES = 12
 const bookListingCache = new Map<string, CachedBookListing>()
 
-function bookListingCacheKey(userId: string | undefined, limit: number | undefined) {
-  return `${userId ?? 'public'}:${limit ?? 'all'}`
+function bookListingCacheKey(userId: string | undefined, limit: number | undefined, filters?: BookCatalogFilters) {
+  return `${userId ?? 'public'}:${limit ?? 'all'}:${JSON.stringify(filters ?? {})}`
 }
 
 function peekCachedBookListing(key: string): CachedBookListing | undefined {
@@ -49,9 +49,9 @@ export function invalidateBookListings(userId: string) {
   }
 }
 
-export function useBooks(limit?: number) {
+export function useBooks(limit?: number, filters?: BookCatalogFilters) {
   const { user, loading: authLoading } = useAuth()
-  const cacheKey = bookListingCacheKey(user?.id, limit)
+  const cacheKey = bookListingCacheKey(user?.id, limit, filters)
   const initialCache = peekCachedBookListing(cacheKey)
   const [books, setBooks] = useState<Book[]>(() => initialCache?.books ?? [])
   const [dataKey, setDataKey] = useState(cacheKey)
@@ -73,7 +73,7 @@ export function useBooks(limit?: number) {
     : dataKey === cacheKey ? hasMore : activeCache?.hasMore ?? false
   const visibleLoading = authLoading || (dataKey === cacheKey ? loading : !activeCache)
 
-  const loadBooks = useCallback(() => getAdapter().getBooks(limit, 0), [limit])
+  const loadBooks = useCallback(() => getAdapter().getBooks(limit, 0, filters), [limit, filters])
 
   useEffect(() => {
     if (authLoading) return
@@ -158,7 +158,7 @@ export function useBooks(limit?: number) {
     setLoadingMore(true)
     setLoadMoreError(null)
     try {
-      const data = await getAdapter().getBooks(limit, nextOffset)
+      const data = await getAdapter().getBooks(limit, nextOffset, filters)
       if (currentListRequest !== requestId.current || currentPageRequest !== pageRequestId.current) return
       const existingIds = new Set(books.map((book) => book.id))
       const updatedBooks = [...books, ...data.filter((book) => !existingIds.has(book.id))]
@@ -177,7 +177,7 @@ export function useBooks(limit?: number) {
         setLoadingMore(false)
       }
     }
-  }, [authLoading, books, cacheKey, dataKey, hasMore, limit, nextOffset])
+  }, [authLoading, books, cacheKey, dataKey, filters, hasMore, limit, nextOffset])
 
   return {
     books: visibleBooks,
