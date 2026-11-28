@@ -10,6 +10,9 @@ import type {
   BookReportStatus,
   CreateBookInput,
   CreateExchangeInput,
+  BookCatalogFilters,
+  ExchangeOfferRevision,
+  BookAppointment,
   ExchangeRequest,
   MemberTrust,
   StaffAppUser,
@@ -71,7 +74,7 @@ export interface DataAdapter {
   deleteAccount(userId: string): Promise<void>
   changePassword(userId: string, currentPassword: string, newPassword: string): Promise<void>
   getPublicBookCount(): Promise<number>
-  getBooks(limit?: number, offset?: number): Promise<Book[]>
+  getBooks(limit?: number, offset?: number, filters?: BookCatalogFilters): Promise<Book[]>
   getBookById(id: string): Promise<Book | null>
   getRelatedBooks(category: string, excludeId: string, limit?: number): Promise<Book[]>
   getBookImages(id: string): Promise<string[]>
@@ -89,7 +92,23 @@ export interface DataAdapter {
   reportBook(userId: string, bookId: string, reason: BookReportReason, details?: string): Promise<void>
   createExchangeRequest(requesterId: string, input: CreateExchangeInput): Promise<ExchangeRequest>
   getExchangeRequests(userId: string): Promise<ExchangeRequest[]>
-  updateExchangeRequest(requestId: string, action: 'accept' | 'reject' | 'cancel' | 'confirm-completion'): Promise<string>
+  updateExchangeRequest(
+    requestId: string,
+    action: 'accept' | 'reject' | 'cancel' | 'confirm-completion' | 'counteroffer',
+    options?: { offeredBookId?: string; message?: string },
+  ): Promise<string>
+  getExchangeOfferRevisions(requestId: string): Promise<ExchangeOfferRevision[]>
+  getAppointments(userId: string): Promise<BookAppointment[]>
+  createAppointment(input: {
+    kind: 'exchange' | 'return'
+    exchangeRequestId?: string
+    loanId?: string
+    appointmentAt: string
+    endAt?: string
+    location: string
+    notes?: string
+  }): Promise<BookAppointment>
+  respondAppointment(appointmentId: string, action: 'confirm' | 'reject' | 'reschedule' | 'cancel'): Promise<string>
   getConversation(chatId: string, userId: string): Promise<BookConversation | null>
   getChatMessages(chatId: string): Promise<ChatMessage[]>
   sendChatMessage(chatId: string, senderId: string, body: string): Promise<ChatMessage>
@@ -608,15 +627,42 @@ const supabaseAdapter: DataAdapter = {
     return fetchPublicBookCount(supabase)
   },
 
-  getBooks(limit, offset = 0) {
-    return shareInFlightRequest(inFlightPublicBookLists, JSON.stringify(['page', limit ?? null, offset]), async () => {
+  getBooks(limit, offset = 0, filters) {
+    const normalizedFilters: BookCatalogFilters = {
+      search: filters?.search?.trim() || undefined,
+      category: filters?.category && filters.category !== 'all' ? filters.category : undefined,
+      status: filters?.status && filters.status !== 'all' ? filters.status : undefined,
+      exchangeType: filters?.exchangeType && filters.exchangeType !== 'all' ? filters.exchangeType : undefined,
+    }
+    return shareInFlightRequest(inFlightPublicBookLists, JSON.stringify(['page', limit ?? null, offset, normalizedFilters]), async () => {
       const supabase = getSupabaseClient()!
+      if (normalizedFilters.search || normalizedFilters.category || normalizedFilters.status || normalizedFilters.exchangeType) {
+        const searchRpc = await supabase.rpc('search_public_books', {
+          p_search: normalizedFilters.search ?? null,
+          p_category: normalizedFilters.category ?? null,
+          p_status: normalizedFilters.status ?? null,
+          p_exchange_type: normalizedFilters.exchangeType ?? null,
+          p_limit: limit ?? 24,
+          p_offset: offset,
+        })
+        if (!searchRpc.error) {
+          return mapBooksWithPublicProfiles(supabase, recordRows(searchRpc.data))
+        }
+        if (searchRpc.error.code !== 'PGRST202') throw new Error(searchRpc.error.message)
+      }
       const loadPage = (columns: string) => {
         let query = supabase
           .from('public_books')
           .select(columns)
           .order('created_at', { ascending: false })
           .order('id', { ascending: false })
+        if (normalizedFilters.category) query = query.eq('category', normalizedFilters.category)
+        if (normalizedFilters.status) query = query.eq('status', normalizedFilters.status)
+        if (normalizedFilters.exchangeType) query = query.eq('exchange_type', normalizedFilters.exchangeType)
+        if (normalizedFilters.search) {
+          const term = normalizedFilters.search.replace(/,/g, ' ').trim()
+          if (term) query = query.or(`title.ilike.%${term}%,author.ilike.%${term}%,category.ilike.%${term}%,description.ilike.%${term}%`)
+        }
         if (limit !== undefined) query = query.range(offset, offset + limit - 1)
         return query
       }
@@ -1118,6 +1164,7 @@ const supabaseAdapter: DataAdapter = {
     const { data, error } = await supabase.rpc('create_book_exchange_request', {
       p_book_id: input.bookId,
       p_message: input.message,
+      p_offered_book_id: input.offeredBookId ?? null,
     })
     if (error) throw new Error(error.message)
     const row = Array.isArray(data) ? data[0] : data
@@ -1126,6 +1173,7 @@ const supabaseAdapter: DataAdapter = {
       id: row.request_id,
       chatId: row.chat_id,
       bookId: input.bookId,
+      offeredBookId: input.offeredBookId,
       requesterId,
       ownerId: row.owner_id,
       message: input.message.trim(),
@@ -1138,13 +1186,13 @@ const supabaseAdapter: DataAdapter = {
     const supabase = getSupabaseClient()!
     const { data, error } = await supabase
       .from('exchange_requests')
-      .select('id, book_id, requester_id, owner_id, message, status, created_at, owner_completed_at, requester_completed_at, completed_at')
+      .select('id, book_id, offered_book_id, requester_id, owner_id, message, status, created_at, owner_completed_at, requester_completed_at, completed_at')
       .or(`requester_id.eq.${userId},owner_id.eq.${userId}`)
       .order('created_at', { ascending: false })
     if (error) throw new Error(error.message)
     const rows = data ?? []
     if (rows.length === 0) return []
-    const bookIds = [...new Set(rows.map((row) => row.book_id))]
+    const bookIds = [...new Set(rows.flatMap((row) => [row.book_id, row.offered_book_id].filter(Boolean)))]
     const participantIds = [...new Set(rows.flatMap((row) => [row.requester_id, row.owner_id]))]
     const [booksResult, profilesResult, chatsResult] = await Promise.all([
       supabase.from('public_books').select('id, title, exchange_type, status').in('id', bookIds),
@@ -1165,6 +1213,7 @@ const supabaseAdapter: DataAdapter = {
       return {
         id: row.id,
         bookId: row.book_id,
+        offeredBookId: row.offered_book_id ?? undefined,
         requesterId: row.requester_id,
         ownerId: row.owner_id,
         message: row.message ?? '',
@@ -1175,6 +1224,7 @@ const supabaseAdapter: DataAdapter = {
         completedAt: row.completed_at ?? undefined,
         chatId: chatsByParticipant.get(`${row.book_id}:${row.owner_id}:${row.requester_id}`),
         bookTitle: book?.title ?? 'Bài đăng không còn tồn tại',
+        offeredBookTitle: row.offered_book_id ? booksById.get(row.offered_book_id)?.title : undefined,
         exchangeType: book?.exchange_type,
         bookStatus: book?.status,
         requesterName: namesById.get(row.requester_id) ?? 'Thành viên',
@@ -1183,8 +1233,26 @@ const supabaseAdapter: DataAdapter = {
     })
   },
 
-  async updateExchangeRequest(requestId, action) {
+  async updateExchangeRequest(requestId, action, options = {}) {
     const supabase = getSupabaseClient()!
+    if (action === 'counteroffer') {
+      const { data, error } = await supabase.rpc('respond_book_exchange', {
+        p_request_id: requestId,
+        p_action: 'counteroffer',
+        p_offered_book_id: options.offeredBookId ?? null,
+        p_message: options.message ?? null,
+      })
+      if (error) throw new Error(error.message)
+      return typeof data === 'string' ? data : 'counteroffer'
+    }
+    if (action === 'accept' || action === 'reject') {
+      const { data, error } = await supabase.rpc('respond_book_exchange', {
+        p_request_id: requestId,
+        p_action: action,
+      })
+      if (error) throw new Error(error.message)
+      return typeof data === 'string' ? data : action
+    }
     const { data, error } = await supabase.rpc('update_book_exchange_request', {
       p_request_id: requestId,
       p_action: action,
@@ -1192,6 +1260,106 @@ const supabaseAdapter: DataAdapter = {
     if (error) throw new Error(error.message)
     if (typeof data !== 'string') throw new Error('Không thể cập nhật lời đề nghị.')
     return data
+  },
+
+  async getExchangeOfferRevisions(requestId) {
+    const supabase = getSupabaseClient()!
+    const { data, error } = await supabase
+      .from('exchange_offer_revisions')
+      .select('id, exchange_request_id, offered_book_id, proposer_id, message, status, created_at')
+      .eq('exchange_request_id', requestId)
+      .order('created_at', { ascending: false })
+    if (error) throw new Error(error.message)
+    const rows = data ?? []
+    const bookIds = [...new Set(rows.map((row) => row.offered_book_id))]
+    const booksResult = await supabase.from('public_books').select('id,title').in('id', bookIds)
+    if (booksResult.error) throw new Error(booksResult.error.message)
+    const titles = new Map((booksResult.data ?? []).map((book) => [book.id, book.title]))
+    return rows.map((row) => ({
+      id: row.id,
+      exchangeRequestId: row.exchange_request_id,
+      offeredBookId: row.offered_book_id,
+      offeredBookTitle: titles.get(row.offered_book_id),
+      proposerId: row.proposer_id,
+      message: row.message ?? '',
+      status: row.status,
+      createdAt: row.created_at,
+    }))
+  },
+
+  async getAppointments() {
+    const supabase = getSupabaseClient()!
+    const { data, error } = await supabase
+      .from('book_appointments')
+      .select('*')
+      .order('appointment_at', { ascending: true })
+    if (error) throw new Error(error.message)
+    return (data ?? []).map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      exchangeRequestId: row.exchange_request_id ?? undefined,
+      loanId: row.loan_id ?? undefined,
+      proposerId: row.proposer_id,
+      participantA: row.participant_a,
+      participantB: row.participant_b,
+      appointmentAt: row.appointment_at,
+      endAt: row.end_at ?? undefined,
+      location: row.location,
+      notes: row.notes ?? undefined,
+      status: row.status,
+      confirmedBy: row.confirmed_by ?? undefined,
+      confirmedAt: row.confirmed_at ?? undefined,
+      createdAt: row.created_at,
+    }))
+  },
+
+  async createAppointment(input) {
+    const supabase = getSupabaseClient()!
+    const { data, error } = await supabase.rpc('create_book_appointment', {
+      p_kind: input.kind,
+      p_exchange_request_id: input.exchangeRequestId ?? null,
+      p_loan_id: input.loanId ?? null,
+      p_appointment_at: input.appointmentAt,
+      p_end_at: input.endAt ?? null,
+      p_location: input.location,
+      p_notes: input.notes ?? null,
+    })
+    if (error) throw new Error(error.message)
+    const appointmentId = typeof data === 'string' ? data : null
+    if (!appointmentId) throw new Error('Không thể tạo lịch hẹn.')
+    const { data: row, error: loadError } = await supabase
+      .from('book_appointments')
+      .select('*')
+      .eq('id', appointmentId)
+      .single()
+    if (loadError) throw new Error(loadError.message)
+    return {
+      id: row.id,
+      kind: row.kind,
+      exchangeRequestId: row.exchange_request_id ?? undefined,
+      loanId: row.loan_id ?? undefined,
+      proposerId: row.proposer_id,
+      participantA: row.participant_a,
+      participantB: row.participant_b,
+      appointmentAt: row.appointment_at,
+      endAt: row.end_at ?? undefined,
+      location: row.location,
+      notes: row.notes ?? undefined,
+      status: row.status,
+      confirmedBy: row.confirmed_by ?? undefined,
+      confirmedAt: row.confirmed_at ?? undefined,
+      createdAt: row.created_at,
+    }
+  },
+
+  async respondAppointment(appointmentId, action) {
+    const supabase = getSupabaseClient()!
+    const { data, error } = await supabase.rpc('respond_book_appointment', {
+      p_appointment_id: appointmentId,
+      p_action: action,
+    })
+    if (error) throw new Error(error.message)
+    return typeof data === 'string' ? data : action
   },
 
   async getConversation(chatId, userId) {

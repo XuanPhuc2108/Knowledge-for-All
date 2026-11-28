@@ -60,19 +60,28 @@ export interface UpdateBookInput {
   status?: BookStatus
 }
 
+export interface BookCatalogFilters {
+  search?: string
+  category?: string
+  status?: BookStatus | 'all'
+  exchangeType?: ExchangeType | 'all'
+}
+
 export interface ExchangeRequest {
   id: string
   bookId: string
+  offeredBookId?: string
   requesterId: string
   ownerId: string
   message: string
-  status: 'pending' | 'accepted' | 'rejected' | 'cancelled' | 'completed'
+  status: 'pending' | 'counteroffer' | 'accepted' | 'rejected' | 'cancelled' | 'expired' | 'completed'
   createdAt: string
   ownerCompletedAt?: string
   requesterCompletedAt?: string
   completedAt?: string
   chatId?: string
   bookTitle?: string
+  offeredBookTitle?: string
   exchangeType?: ExchangeType
   bookStatus?: BookStatus
   requesterName?: string
@@ -81,7 +90,37 @@ export interface ExchangeRequest {
 
 export interface CreateExchangeInput {
   bookId: string
+  offeredBookId?: string
   message: string
+}
+
+export interface ExchangeOfferRevision {
+  id: string
+  exchangeRequestId: string
+  offeredBookId: string
+  offeredBookTitle?: string
+  proposerId: string
+  message: string
+  status: 'pending' | 'accepted' | 'rejected' | 'cancelled' | 'expired'
+  createdAt: string
+}
+
+export interface BookAppointment {
+  id: string
+  kind: 'exchange' | 'return'
+  exchangeRequestId?: string
+  loanId?: string
+  proposerId: string
+  participantA: string
+  participantB: string
+  appointmentAt: string
+  endAt?: string
+  location: string
+  notes?: string
+  status: 'proposed' | 'confirmed' | 'reschedule_requested' | 'rejected' | 'cancelled' | 'completed' | 'expired'
+  confirmedBy?: string
+  confirmedAt?: string
+  createdAt: string
 }
 
 export type BookReportReason = 'incorrect' | 'unavailable' | 'inappropriate' | 'other'

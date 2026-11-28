@@ -4,6 +4,16 @@ import { compressImage, dataUrlToBlob } from '../lib/imageCompression'
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 const ACCEPTED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/avif'])
 
+function inferImageMimeType(file: File): string {
+  if (file.type) return file.type.toLowerCase()
+  const extension = file.name.toLowerCase().split('.').pop()
+  if (extension === 'jpg' || extension === 'jpeg') return 'image/jpeg'
+  if (extension === 'png') return 'image/png'
+  if (extension === 'webp') return 'image/webp'
+  if (extension === 'avif') return 'image/avif'
+  return ''
+}
+
 function logImageStage(context: string, stage: string, details?: { mimeType?: string; size?: number }) {
   if (!import.meta.env.DEV) return
   const message = `[Booki] ${context}: ${stage}`
@@ -99,7 +109,8 @@ export function useCamera(context = 'Add Book') {
   const handleFileUpload = useCallback(async (file: File) => {
     setError(null)
     setCompressionInfo(null)
-    if (!ACCEPTED_IMAGE_TYPES.has(file.type)) {
+    const mimeType = inferImageMimeType(file)
+    if (!ACCEPTED_IMAGE_TYPES.has(mimeType)) {
       setError('Định dạng ảnh chưa được hỗ trợ. Hãy chọn ảnh JPG, PNG, WebP hoặc AVIF.')
       return null
     }

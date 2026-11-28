@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { BookOpen, Check, ChevronDown, Dices, Search, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { BookCard } from '../components/BookCard'
 import { EmptyState } from '../components/EmptyState'
@@ -12,7 +13,6 @@ import { useFavorites } from '../hooks/useFavorites'
 import { BOOK_CATEGORIES, RADIUS_OPTIONS } from '../lib/constants'
 import { getAdapter } from '../lib/dataAdapter'
 import { haversineDistance } from '../lib/geo'
-import { normalizeBookSearch } from '../lib/search'
 import { userFacingError } from '../lib/userFacingError'
 import { useToast } from '../hooks/useToast'
 import type { BookStatus, BookWithDistance, ExchangeType } from '../types/book'
@@ -71,6 +71,17 @@ function parseRadius(value: string | null): number {
 export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) {
   const [searchParams, setSearchParams] = useSearchParams()
   const { user } = useAuth()
+  const search = searchParams.get('q') ?? ''
+  const filter = parseExchangeType(searchParams.get('type'))
+  const statusFilter = parseBookStatus(searchParams.get('status'))
+  const categoryFilter = parseCategory(searchParams.get('category'))
+  const debouncedSearch = useDebouncedValue(search, 350)
+  const catalogFilters = useMemo(() => ({
+    search: debouncedSearch,
+    category: categoryFilter,
+    status: statusFilter,
+    exchangeType: filter,
+  }), [categoryFilter, debouncedSearch, filter, statusFilter])
   const {
     books,
     loading,
@@ -80,7 +91,7 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
     loadMoreError,
     loadMore,
     refetch,
-  } = useBooks(24)
+  } = useBooks(24, catalogFilters)
   const { favoriteIds, loading: favoritesLoading, error: favoriteError, toggleFavorite } = useFavorites(user?.id)
   const { showToast } = useToast()
   const navigate = useNavigate()
@@ -91,10 +102,6 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
   const [publicBookCountLoading, setPublicBookCountLoading] = useState(true)
   const [publicBookCountError, setPublicBookCountError] = useState(false)
   const publicBookCountRequestId = useRef(0)
-  const search = searchParams.get('q') ?? ''
-  const filter = parseExchangeType(searchParams.get('type'))
-  const statusFilter = parseBookStatus(searchParams.get('status'))
-  const categoryFilter = parseCategory(searchParams.get('category'))
   const sortNearby = searchParams.get('nearby') === '1'
   const radius = parseRadius(searchParams.get('radius'))
   const favoritesOnly = searchParams.get('favorite') === '1'
@@ -122,7 +129,6 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
     }, { replace: true })
   }, [setSearchParams])
   const searchInputRef = useRef<HTMLInputElement>(null)
-  const debouncedSearch = useDebouncedValue(search, 250)
 
   const refreshPublicBookCount = useCallback(async () => {
     const requestId = ++publicBookCountRequestId.current
@@ -192,12 +198,7 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
   }, [])
 
   const filtered = useMemo(() => {
-    const q = normalizeBookSearch(debouncedSearch)
     let result = books.filter((book) => (
-      (!q || normalizeBookSearch(`${book.title} ${book.author ?? ''} ${book.category} ${book.description}`).includes(q)) &&
-      (filter === 'all' || book.exchangeType === filter) &&
-      (statusFilter === 'all' || book.status === statusFilter) &&
-      (categoryFilter === 'all' || book.category === categoryFilter) &&
       (!favoritesOnly || favoriteIds.has(book.id))
     ))
 
@@ -213,7 +214,7 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
         .sort((a, b) => (a.distanceMeters ?? Infinity) - (b.distanceMeters ?? Infinity))
     }
     return result
-  }, [books, categoryFilter, debouncedSearch, favoritesOnly, favoriteIds, filter, latitude, longitude, radius, sortNearby, statusFilter])
+  }, [books, favoritesOnly, favoriteIds, latitude, longitude, radius, sortNearby])
   const savedBooks = useMemo(
     () => books.filter((book) => favoriteIds.has(book.id)).slice(0, 4),
     [books, favoriteIds],
@@ -608,6 +609,7 @@ function CategoryFilterDropdown({
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
   const [openUp, setOpenUp] = useState(false)
+  const [menuPosition, setMenuPosition] = useState<{ left: number; top: number; width: number } | null>(null)
   const [activeIndex, setActiveIndex] = useState(0)
   const options = [
     { label: 'Mọi thể loại', value: 'all' },
@@ -630,7 +632,13 @@ function CategoryFilterDropdown({
     const rect = triggerRef.current?.getBoundingClientRect()
     const roomBelow = rect ? window.innerHeight - rect.bottom : window.innerHeight
     const roomAbove = rect?.top ?? 0
-    setOpenUp(roomBelow < Math.min(280, window.innerHeight * 0.45) && roomAbove > roomBelow)
+    const shouldOpenUp = roomBelow < Math.min(280, window.innerHeight * 0.45) && roomAbove > roomBelow
+    setOpenUp(shouldOpenUp)
+    if (rect) setMenuPosition({
+      left: rect.left,
+      top: shouldOpenUp ? Math.max(8, rect.top - Math.min(288, window.innerHeight * 0.45)) : rect.bottom + 8,
+      width: rect.width,
+    })
     setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0)
     setOpen(true)
   }
@@ -704,9 +712,10 @@ function CategoryFilterDropdown({
         />
       </button>
 
-      <AnimatePresence>
-        {open && (
-          <motion.div
+      {open && menuPosition && createPortal(
+        <AnimatePresence>
+          {open && (
+            <motion.div
             id="category-filter-options"
             role="listbox"
             aria-label="Thể loại sách"
@@ -714,7 +723,15 @@ function CategoryFilterDropdown({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: openUp ? 2 : -2, scale: 0.98 }}
             transition={{ duration: 0.14, ease: 'easeOut' }}
-            className={`absolute z-50 max-h-[min(18rem,45dvh)] w-full overflow-y-auto overscroll-contain rounded-[13px] border border-glass/10 bg-[rgb(var(--color-dark-secondary)/.97)] p-1.5 shadow-[0_18px_42px_rgb(0_0_0_/_0.3)] backdrop-blur-xl ${openUp ? 'bottom-full mb-2' : 'top-full mt-2'}`}
+            style={{
+              position: 'fixed',
+              left: menuPosition.left,
+              top: openUp ? undefined : menuPosition.top,
+              bottom: openUp ? window.innerHeight - menuPosition.top : undefined,
+              width: menuPosition.width,
+              zIndex: 100,
+            }}
+            className="max-h-[min(18rem,45dvh)] overflow-y-auto overscroll-contain rounded-[13px] border border-glass/10 bg-[rgb(var(--color-dark-secondary)/.97)] p-1.5 shadow-[0_18px_42px_rgb(0_0_0_/_0.3)] backdrop-blur-xl"
           >
             {options.map((option, index) => {
               const selected = option.value === value
@@ -740,9 +757,11 @@ function CategoryFilterDropdown({
                 </div>
               )
             })}
-          </motion.div>
-        )}
-      </AnimatePresence>
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
     </div>
   )
 }

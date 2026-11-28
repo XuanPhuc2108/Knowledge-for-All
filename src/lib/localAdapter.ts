@@ -5,6 +5,9 @@ import type {
   BookReportReason,
   CreateBookInput,
   CreateExchangeInput,
+  BookCatalogFilters,
+  ExchangeOfferRevision,
+  BookAppointment,
   ExchangeRequest,
   UpdateBookInput,
 } from '../types/book'
@@ -18,6 +21,8 @@ const EXCHANGES_KEY = 'sgn_exchanges'
 const SESSION_KEY = 'sgn_session'
 const FAVORITES_KEY = 'sgn_book_favorites'
 const REPORTS_KEY = 'sgn_book_reports'
+const EXCHANGE_REVISIONS_KEY = 'sgn_exchange_revisions'
+const APPOINTMENTS_KEY = 'sgn_appointments'
 
 type StoredUser = UserProfile
 type LegacyStoredUser = UserProfile & { passwordHash?: unknown }
@@ -210,8 +215,25 @@ export const localAdapter = {
     return toProfile(updated)
   },
 
-  async getBooks(limit?: number, offset = 0): Promise<Book[]> {
-    const books = readBooks().sort(
+  async getBooks(limit?: number, offset = 0, filters?: BookCatalogFilters): Promise<Book[]> {
+    const normalizedSearch = filters?.search
+      ?.normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim()
+    const books = readBooks()
+      .filter((book) => {
+        if (filters?.category && filters.category !== 'all' && book.category !== filters.category) return false
+        if (filters?.status && filters.status !== 'all' && book.status !== filters.status) return false
+        if (filters?.exchangeType && filters.exchangeType !== 'all' && book.exchangeType !== filters.exchangeType) return false
+        if (!normalizedSearch) return true
+        const searchable = `${book.title} ${book.author ?? ''} ${book.category} ${book.description}`
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+        return searchable.includes(normalizedSearch)
+      })
+      .sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
     )
     return typeof limit === 'number' ? books.slice(offset, offset + limit) : books
@@ -315,12 +337,29 @@ export const localAdapter = {
     requesterId: string,
     input: CreateExchangeInput,
   ): Promise<ExchangeRequest> {
-    const book = readBooks().find((entry) => entry.id === input.bookId)
+    const books = readBooks()
+    const book = books.find((entry) => entry.id === input.bookId)
+    const offeredBook = input.offeredBookId
+      ? books.find((entry) => entry.id === input.offeredBookId)
+      : undefined
     if (!book || book.status !== 'available') throw new Error('Sách này hiện không còn khả dụng.')
     if (book.ownerId === requesterId) throw new Error('Bạn không thể gửi đề nghị cho sách của mình.')
+    if (book.exchangeType === 'exchange') {
+      if (!offeredBook || offeredBook.status !== 'available') throw new Error('Sách bạn đề xuất không còn khả dụng.')
+      if (offeredBook.ownerId !== requesterId) throw new Error('Chỉ có thể trao đổi cuốn sách thuộc tài khoản của bạn.')
+      if (offeredBook.exchangeType !== 'exchange') throw new Error('Cuốn sách đề xuất phải ở trạng thái Trao đổi.')
+    }
+    const exchanges = readExchanges()
+    if (exchanges.some((request) =>
+      request.requesterId === requesterId
+      && request.bookId === input.bookId
+      && ['pending', 'counteroffer', 'accepted'].includes(request.status))) {
+      throw new Error('Đã có đề nghị đang hoạt động cho cuốn sách này.')
+    }
     const request: ExchangeRequest = {
       id: generateId(),
       bookId: input.bookId,
+      offeredBookId: offeredBook?.id,
       requesterId,
       ownerId: book.ownerId,
       message: input.message,
@@ -329,10 +368,10 @@ export const localAdapter = {
       bookTitle: book.title,
       exchangeType: book.exchangeType,
       bookStatus: book.status,
+      offeredBookTitle: offeredBook?.title,
       requesterName: readUsers().find((user) => user.id === requesterId)?.fullName ?? 'Thành viên',
       ownerName: book.ownerName,
     }
-    const exchanges = readExchanges()
     exchanges.push(request)
     writeExchanges(exchanges)
     return request
@@ -346,15 +385,32 @@ export const localAdapter = {
 
   async updateExchangeRequest(
     requestId: string,
-    action: 'accept' | 'reject' | 'cancel' | 'confirm-completion',
+    action: 'accept' | 'reject' | 'cancel' | 'confirm-completion' | 'counteroffer',
+    options: { offeredBookId?: string; message?: string } = {},
   ): Promise<string> {
     const exchanges = readExchanges()
     const index = exchanges.findIndex((request) => request.id === requestId)
     if (index < 0) throw new Error('Không tìm thấy đề nghị.')
     const current = exchanges[index]
     const actorId = getSessionUserId()
+    if (action === 'counteroffer') {
+      if (actorId !== current.ownerId || !options.offeredBookId) throw new Error('Không thể đề xuất phương án thay thế.')
+      const offered = readBooks().find((book) => book.id === options.offeredBookId)
+      if (!offered || offered.ownerId !== actorId || offered.status !== 'available' || offered.exchangeType !== 'exchange') {
+        throw new Error('Cuốn sách đề xuất không đủ điều kiện trao đổi.')
+      }
+      current.status = 'counteroffer'
+      current.offeredBookId = offered.id
+      current.offeredBookTitle = offered.title
+      writeExchanges(exchanges)
+      return 'counteroffer'
+    }
     if (action === 'accept' || action === 'reject') {
-      if (actorId !== current.ownerId || current.status !== 'pending') throw new Error('Không thể cập nhật đề nghị này.')
+      if (current.status === 'counteroffer') {
+        if (actorId !== current.requesterId) throw new Error('Chỉ người gửi đề nghị ban đầu mới phản hồi đề nghị thay thế.')
+      } else if (actorId !== current.ownerId || current.status !== 'pending') {
+        throw new Error('Không thể cập nhật đề nghị này.')
+      }
       current.status = action === 'accept' ? 'accepted' : 'rejected'
     } else if (action === 'cancel') {
       if (actorId !== current.requesterId || current.status !== 'pending') throw new Error('Không thể hủy đề nghị này.')
@@ -364,6 +420,72 @@ export const localAdapter = {
     }
     writeExchanges(exchanges)
     return current.status
+  },
+
+  async getExchangeOfferRevisions(requestId: string): Promise<ExchangeOfferRevision[]> {
+    try {
+      const revisions = JSON.parse(localStorage.getItem(EXCHANGE_REVISIONS_KEY) ?? '[]') as ExchangeOfferRevision[]
+      return revisions
+        .filter((revision) => revision.exchangeRequestId === requestId)
+        .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+    } catch {
+      return []
+    }
+  },
+
+  async getAppointments(): Promise<BookAppointment[]> {
+    try {
+      return JSON.parse(localStorage.getItem(APPOINTMENTS_KEY) ?? '[]') as BookAppointment[]
+    } catch {
+      return []
+    }
+  },
+
+  async createAppointment(input: {
+    kind: 'exchange' | 'return'
+    exchangeRequestId?: string
+    loanId?: string
+    appointmentAt: string
+    endAt?: string
+    location: string
+    notes?: string
+  }): Promise<BookAppointment> {
+    const actorId = getSessionUserId()
+    if (!actorId) throw new Error('Cần đăng nhập để tạo lịch hẹn.')
+    const appointments = JSON.parse(localStorage.getItem(APPOINTMENTS_KEY) ?? '[]') as BookAppointment[]
+    const appointment: BookAppointment = {
+      id: generateId(),
+      kind: input.kind,
+      exchangeRequestId: input.exchangeRequestId,
+      loanId: input.loanId,
+      proposerId: actorId,
+      participantA: actorId,
+      participantB: actorId,
+      appointmentAt: input.appointmentAt,
+      endAt: input.endAt,
+      location: input.location.trim(),
+      notes: input.notes?.trim(),
+      status: 'proposed',
+      createdAt: now(),
+    }
+    appointments.push(appointment)
+    localStorage.setItem(APPOINTMENTS_KEY, JSON.stringify(appointments))
+    return appointment
+  },
+
+  async respondAppointment(appointmentId: string, action: 'confirm' | 'reject' | 'reschedule' | 'cancel'): Promise<string> {
+    const appointments = JSON.parse(localStorage.getItem(APPOINTMENTS_KEY) ?? '[]') as BookAppointment[]
+    const appointment = appointments.find((item) => item.id === appointmentId)
+    if (!appointment) throw new Error('Không tìm thấy lịch hẹn.')
+    appointment.status = action === 'confirm'
+      ? 'confirmed'
+      : action === 'reschedule'
+        ? 'reschedule_requested'
+        : action === 'reject'
+          ? 'rejected'
+          : 'cancelled'
+    localStorage.setItem(APPOINTMENTS_KEY, JSON.stringify(appointments))
+    return appointment.status
   },
 
   async getConversation(): Promise<null> {
