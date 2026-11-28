@@ -5,6 +5,7 @@ import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { useToast } from '../hooks/useToast'
 import { getAdapter, getAdapterMode } from '../lib/dataAdapter'
+import { isLocalPreviewMode } from '../lib/localPreview.ts'
 import {
   LOCAL_QA_ADMIN_KEY,
   SYNTHETIC_USERS_STORAGE_KEY,
@@ -67,7 +68,7 @@ export function ModerationPage() {
   const [auditEntries, setAuditEntries] = useState<AppAuditEntry[]>([])
   const [auditError, setAuditError] = useState<string | null>(null)
   const [roleBusyId, setRoleBusyId] = useState<string | null>(null)
-  const localQaAvailable = import.meta.env.DEV && getAdapterMode() === 'local'
+  const localQaAvailable = !isLocalPreviewMode() && import.meta.env.DEV && getAdapterMode() === 'local'
   const [storedSyntheticState] = useState(() => {
     if (!localQaAvailable) return { users: [] as StaffAppUser[], error: null as string | null }
     try {

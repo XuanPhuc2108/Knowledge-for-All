@@ -14,7 +14,7 @@ const openCommandPalette = () => window.dispatchEvent(new Event('booki:open-comm
 export function Navbar({ variant = 'landing' }: { variant?: 'landing' | 'app' }) {
   const [scrolled, setScrolled] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
-  const { user, logout } = useAuth()
+  const { user, logout, isLocalPreview } = useAuth()
   const { settings, setSettings } = useAppSettings()
   const navigate = useNavigate()
   const location = useLocation()
@@ -65,6 +65,15 @@ export function Navbar({ variant = 'landing' }: { variant?: 'landing' | 'app' })
             <span className="hidden text-sm font-black tracking-[-0.045em] sm:inline sm:text-base">
               {APP_NAME}
             </span>
+            {isLocalPreview && (
+              <span
+                className="local-preview-badge"
+                role="status"
+                title="Member · preview@example.test · Tài khoản demo cục bộ"
+              >
+                LOCAL PREVIEW
+              </span>
+            )}
           </Link>
           {variant === 'landing' && (
             <>
@@ -167,7 +176,7 @@ export function Navbar({ variant = 'landing' }: { variant?: 'landing' | 'app' })
                   {user.fullName}
                 </Link>
                 <Button variant="ghost" size="sm" className="whitespace-nowrap" onClick={() => void handleLogout()}>
-                  Đăng xuất
+                  {isLocalPreview ? 'Thoát xem trước' : 'Đăng xuất'}
                 </Button>
                 <GradientButton
                   onClick={() => navigate('/app/add-book')}
@@ -210,6 +219,7 @@ export function Navbar({ variant = 'landing' }: { variant?: 'landing' | 'app' })
         open={mobileOpen}
         onClose={closeMobileMenu}
         user={user}
+        isLocalPreview={isLocalPreview}
         onLogout={() => void handleLogout()}
         variant={variant}
         soundEnabled={settings.soundEnabled}

@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { buildAuthRedirectUrl, startOAuthSignIn } from './authFlow'
+import { isLocalPreviewMode } from './localPreview.ts'
 
 function normalizeSupabaseUrl(raw: string | undefined): string | undefined {
   if (!raw?.trim()) return undefined
@@ -21,7 +22,7 @@ const SUPABASE_URL = normalizeSupabaseUrl(import.meta.env.VITE_SUPABASE_URL as s
 const anonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim()
 const PUBLIC_APP_URL = ((import.meta.env.VITE_PUBLIC_APP_URL as string | undefined)?.trim() || 'https://booki-vn.vercel.app').replace(/\/+$/, '')
 
-export const isSupabaseConfigured = Boolean(SUPABASE_URL && anonKey)
+export const isSupabaseConfigured = !isLocalPreviewMode() && Boolean(SUPABASE_URL && anonKey)
 
 let client: SupabaseClient | null = null
 let anonymousClient: SupabaseClient | null = null

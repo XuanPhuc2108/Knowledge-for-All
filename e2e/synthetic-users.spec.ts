@@ -1,6 +1,13 @@
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { test, expect } from '@playwright/test'
 
 test('Booki Guard keeps the imported 450-user QA fixture distinct and searchable', async ({ page }) => {
+  test.skip(
+    !existsSync(resolve(process.cwd(), '.local-qa', 'synthetic-users.json')),
+    'Local QA fixture is optional and is not generated automatically.',
+  )
+
   await page.addInitScript(() => {
     const id = '11111111-1111-4111-8111-111111111111'
     const user = {

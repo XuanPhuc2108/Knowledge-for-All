@@ -33,7 +33,7 @@ export interface AppLayoutContext {
 
 export function AppLayout() {
   const location = useLocation()
-  const { user } = useAuth()
+  const { user, isLocalPreview } = useAuth()
   const [roleState, setRoleState] = useState<{
     userId: string
     role: AppRole
@@ -94,7 +94,7 @@ export function AppLayout() {
                     : 'text-text-muted hover:translate-x-0.5 hover:bg-[rgb(var(--color-interactive-surface)/.8)] hover:text-text-primary',
                 )}
               >
-                <Icon className="h-5 w-5" />
+                <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
                 {label}
               </Link>
             ))}
@@ -105,6 +105,11 @@ export function AppLayout() {
           {user && (
             <p className="mb-7 hidden text-sm text-text-muted sm:block">
               Xin chào, <span className="font-semibold text-text-primary">{user.fullName}</span>
+            </p>
+          )}
+          {isLocalPreview && (
+            <p className="mb-6 -mt-5 text-xs text-text-muted" role="status">
+              Bản xem trước: dữ liệu chỉ ở trình duyệt, không gửi tới Supabase.
             </p>
           )}
           <Outlet context={{ role, roleError } satisfies AppLayoutContext} />

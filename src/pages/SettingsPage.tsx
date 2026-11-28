@@ -17,7 +17,7 @@ import { compressImage } from '../lib/imageCompression'
 const fieldClass = 'field-control px-3.5 py-2.5 text-sm'
 
 export function SettingsPage() {
-  const { user, updateProfile, logout, deleteAccount, changePassword } = useAuth()
+  const { user, updateProfile, logout, deleteAccount, changePassword, isLocalPreview } = useAuth()
   const { showToast } = useToast()
   const { requestLocation, loading: locationLoading } = useGeolocation()
   const { canInstall, installed, isIOS, install } = usePwaInstall()
@@ -195,7 +195,7 @@ export function SettingsPage() {
   const handleLogout = async () => {
     try {
       await logout()
-      navigate('/login', { replace: true })
+      navigate(isLocalPreview ? '/' : '/login', { replace: true })
     } catch (error) {
       console.error('Unable to sign out from settings', error)
       showToast(userFacingError(error, 'Chưa thể đăng xuất. Hãy thử lại nha.'), 'error')
@@ -301,6 +301,11 @@ export function SettingsPage() {
         <SectionHeading title="Thông tin cá nhân & liên hệ" detail="Thông tin tùy chọn; email đăng nhập không bị thay đổi tại đây." />
         {notice && <p className="mt-4 rounded-lg bg-accent-teal/10 p-3 text-sm text-accent-teal" role="status">{notice}</p>}
         {profileError && <p className="mt-4 rounded-lg bg-accent-rose/10 p-3 text-sm text-accent-rose" role="alert">{profileError}</p>}
+        {isLocalPreview && (
+          <p className="mt-4 rounded-lg bg-[rgb(var(--color-interactive-surface)/.7)] p-3 text-sm text-text-muted" role="status">
+            Hồ sơ demo chỉ để xem giao diện và không thể lưu vào máy chủ.
+          </p>
+        )}
         <form onSubmit={(event) => void saveProfile(event)} className="mt-4 space-y-4">
           <div className="flex flex-wrap items-center gap-4">
             {user.avatarUrl ? (
@@ -332,7 +337,7 @@ export function SettingsPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={avatarSaving}
+                disabled={avatarSaving || isLocalPreview}
                 onClick={() => avatarInputRef.current?.click()}
               >
                 <ImagePlus className="h-4 w-4" aria-hidden="true" />
@@ -352,7 +357,7 @@ export function SettingsPage() {
             <textarea id="bio" rows={3} maxLength={300} value={bio} onChange={(event) => setBio(event.target.value)} className={fieldClass} />
             <p className="mt-1 text-right text-xs text-text-muted">{bio.length}/300</p>
           </div>
-          <Button type="submit" disabled={profileSaving}>
+          <Button type="submit" disabled={profileSaving || isLocalPreview}>
             {profileSaving ? 'Đang lưu...' : 'Lưu hồ sơ'}
           </Button>
         </form>
@@ -571,33 +576,53 @@ export function SettingsPage() {
       </section>
 
       <section id="security" className="settings-panel">
-        <SectionHeading title="Bảo mật" detail="Đổi mật khẩu cần xác minh mật khẩu hiện tại." />
-        <form onSubmit={(event) => void updatePassword(event)} className="mt-4 max-w-xl space-y-3">
-          <TextField id="current-password" label="Mật khẩu hiện tại" value={currentPassword} onChange={setCurrentPassword} type="password" required autoComplete="current-password" />
-          <TextField id="new-password" label="Mật khẩu mới" value={newPassword} onChange={setNewPassword} type="password" required minLength={6} autoComplete="new-password" />
-          <TextField id="confirm-password" label="Nhập lại mật khẩu mới" value={confirmPassword} onChange={setConfirmPassword} type="password" required minLength={6} autoComplete="new-password" />
-          {passwordError && <p className="text-sm text-accent-rose" role="alert">{passwordError}</p>}
-          <Button type="submit" variant="outline" disabled={passwordSaving}>
-            {passwordSaving ? 'Đang cập nhật...' : 'Đổi mật khẩu'}
-          </Button>
-        </form>
+        <SectionHeading
+          title="Bảo mật"
+          detail={isLocalPreview ? 'Tài khoản demo không có phiên xác thực thật.' : 'Đổi mật khẩu cần xác minh mật khẩu hiện tại.'}
+        />
+        {isLocalPreview ? (
+          <p className="mt-4 text-sm text-text-muted" role="status">
+            Quản lý mật khẩu chỉ khả dụng với tài khoản Supabase đã xác thực.
+          </p>
+        ) : (
+          <form onSubmit={(event) => void updatePassword(event)} className="mt-4 max-w-xl space-y-3">
+            <TextField id="current-password" label="Mật khẩu hiện tại" value={currentPassword} onChange={setCurrentPassword} type="password" required autoComplete="current-password" />
+            <TextField id="new-password" label="Mật khẩu mới" value={newPassword} onChange={setNewPassword} type="password" required minLength={6} autoComplete="new-password" />
+            <TextField id="confirm-password" label="Nhập lại mật khẩu mới" value={confirmPassword} onChange={setConfirmPassword} type="password" required minLength={6} autoComplete="new-password" />
+            {passwordError && <p className="text-sm text-accent-rose" role="alert">{passwordError}</p>}
+            <Button type="submit" variant="outline" disabled={passwordSaving}>
+              {passwordSaving ? 'Đang cập nhật...' : 'Đổi mật khẩu'}
+            </Button>
+          </form>
+        )}
       </section>
 
       <section className="settings-panel flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="font-bold text-text-primary">Phiên đăng nhập</h2>
-          <p className="mt-1 text-sm text-text-muted">Đăng xuất khỏi tài khoản trên thiết bị này.</p>
+          <p className="mt-1 text-sm text-text-muted">
+            {isLocalPreview ? 'Thoát khỏi phiên xem trước trên thiết bị này.' : 'Đăng xuất khỏi tài khoản trên thiết bị này.'}
+          </p>
         </div>
-        <Button variant="outline" onClick={() => void handleLogout()}>Đăng xuất</Button>
+        <Button variant="outline" onClick={() => void handleLogout()}>
+          {isLocalPreview ? 'Thoát xem trước' : 'Đăng xuất'}
+        </Button>
       </section>
 
-      <section className="rounded-2xl border border-accent-rose/25 bg-accent-rose/[0.045] p-5 shadow-[0_12px_32px_rgb(0_0_0_/_0.08)]">
-        <h2 className="font-bold text-accent-rose">Xóa tài khoản</h2>
-        <p className="mt-1 text-sm text-text-muted">
-          Xóa vĩnh viễn hồ sơ, sách đã đăng và dữ liệu liên quan. Không thể hoàn tác.
-        </p>
-        <Button variant="danger" className="mt-4" onClick={() => setShowDelete(true)}>Xóa tài khoản</Button>
-      </section>
+      {isLocalPreview ? (
+        <section className="settings-panel">
+          <h2 className="font-bold text-text-primary">Tài khoản demo</h2>
+          <p className="mt-1 text-sm text-text-muted">Tài khoản xem trước không có hồ sơ máy chủ để xóa.</p>
+        </section>
+      ) : (
+        <section className="rounded-2xl border border-accent-rose/25 bg-accent-rose/[0.045] p-5 shadow-[0_12px_32px_rgb(0_0_0_/_0.08)]">
+          <h2 className="font-bold text-accent-rose">Xóa tài khoản</h2>
+          <p className="mt-1 text-sm text-text-muted">
+            Xóa vĩnh viễn hồ sơ, sách đã đăng và dữ liệu liên quan. Không thể hoàn tác.
+          </p>
+          <Button variant="danger" className="mt-4" onClick={() => setShowDelete(true)}>Xóa tài khoản</Button>
+        </section>
+      )}
         </main>
       </div>
 

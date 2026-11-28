@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { CalendarDays, HandHeart, Search, Send } from 'lucide-react'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
@@ -85,24 +85,45 @@ export function BorrowingPage() {
   const supabase = getSupabaseClient()
   const [tab, setTab] = useState<'discover' | 'mine' | 'loans'>('discover')
   const [query, setQuery] = useState('')
+  const [debouncedQuery, setDebouncedQuery] = useState(query)
   const [statusFilter, setStatusFilter] = useState<'open' | 'all'>('open')
   const [requests, setRequests] = useState<BorrowingRequestRow[]>([])
   const [offers, setOffers] = useState<BorrowingOfferRow[]>([])
   const [loans, setLoans] = useState<LoanRow[]>([])
   const [loanExtensions, setLoanExtensions] = useState<LoanExtensionRow[]>([])
   const [notifications, setNotifications] = useState<BorrowingNotificationRow[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(Boolean(supabase))
+  const [loansLoaded, setLoansLoaded] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const [editTarget, setEditTarget] = useState<BorrowingRequestRow | null>(null)
+  const requestCache = useRef(new Map<string, BorrowingRequestRow[]>())
+  const requestInFlight = useRef(new Map<string, Promise<BorrowingRequestRow[]>>())
 
   useEffect(() => {
-    if (!supabase || !user) return
+    const timeout = window.setTimeout(() => setDebouncedQuery(query), 300)
+    return () => window.clearTimeout(timeout)
+  }, [query])
+
+  useEffect(() => {
+    if (!supabase || !user || tab === 'loans') return
+
     let cancelled = false
-    void (async () => {
-      setLoading(true)
-      try {
+    const term = debouncedQuery.trim()
+    const cacheKey = JSON.stringify([user.id, tab, statusFilter, term, refreshKey])
+    const cachedRequests = requestCache.current.get(cacheKey)
+
+    if (cachedRequests) {
+      setRequests(cachedRequests)
+      setLoading(false)
+      return
+    }
+
+    setLoading(true)
+    let request = requestInFlight.current.get(cacheKey)
+    if (!request) {
+      request = (async () => {
         let requestQuery = supabase
           .from('borrowing_requests')
           .select('*')
@@ -110,38 +131,90 @@ export function BorrowingPage() {
           .limit(100)
         if (statusFilter === 'open') requestQuery = requestQuery.in('status', ['searching', 'has_offer'])
         if (tab === 'mine') requestQuery = requestQuery.eq('requester_id', user.id)
-        if (query.trim()) {
-          const term = query.trim()
-          requestQuery = requestQuery.or(`title.ilike.%${term}%,author.ilike.%${term}%`)
+        if (term) requestQuery = requestQuery.or(`title.ilike.%${term}%,author.ilike.%${term}%`)
+
+        const { data, error } = await requestQuery
+        if (error) throw error
+        return (data ?? []) as BorrowingRequestRow[]
+      })()
+      requestInFlight.current.set(cacheKey, request)
+    }
+
+    const currentRequest = request
+    void currentRequest
+      .then((rows) => {
+        if (cancelled) return
+        requestCache.current.set(cacheKey, rows)
+        if (requestCache.current.size > 30) {
+          const oldestKey = requestCache.current.keys().next().value
+          if (oldestKey) requestCache.current.delete(oldestKey)
         }
-        const [requestResult, offerResult, loanResult, extensionResult, notificationResult] = await Promise.all([
-          requestQuery,
+        setRequests(rows)
+      })
+      .catch((cause: unknown) => {
+        if (cancelled) return
+        console.error('Unable to load borrowing requests', cause)
+        showToast('Chưa thể tải yêu cầu mượn sách. Hãy thử lại nha.', 'error')
+      })
+      .finally(() => {
+        if (requestInFlight.current.get(cacheKey) === currentRequest) {
+          requestInFlight.current.delete(cacheKey)
+        }
+        if (!cancelled) setLoading(false)
+      })
+
+    return () => { cancelled = true }
+  }, [debouncedQuery, refreshKey, statusFilter, supabase, tab, user, showToast])
+
+  useEffect(() => {
+    if (!supabase || !user) return
+    let cancelled = false
+
+    void (async () => {
+      try {
+        const [offerResult, notificationResult] = await Promise.all([
           supabase.from('borrowing_offers').select('*').order('created_at', { ascending: false }).limit(200),
-          supabase.from('book_loans').select('*').order('created_at', { ascending: false }).limit(200),
-          supabase.from('loan_extensions').select('*').order('created_at', { ascending: false }).limit(200),
           supabase.from('in_app_notifications').select('*').order('created_at', { ascending: false }).limit(20),
         ])
-        if (requestResult.error) throw requestResult.error
         if (offerResult.error) throw offerResult.error
-        if (loanResult.error) throw loanResult.error
-        if (extensionResult.error) throw extensionResult.error
         if (notificationResult.error) throw notificationResult.error
-        if (!cancelled) {
-          setRequests((requestResult.data ?? []) as BorrowingRequestRow[])
-          setOffers((offerResult.data ?? []) as BorrowingOfferRow[])
-          setLoans((loanResult.data ?? []) as LoanRow[])
-          setLoanExtensions((extensionResult.data ?? []) as LoanExtensionRow[])
-          setNotifications((notificationResult.data ?? []) as BorrowingNotificationRow[])
-        }
+        if (cancelled) return
+        setOffers((offerResult.data ?? []) as BorrowingOfferRow[])
+        setNotifications((notificationResult.data ?? []) as BorrowingNotificationRow[])
       } catch (cause) {
-        console.error('Unable to load borrowing data', cause)
-        if (!cancelled) showToast('Chưa thể tải dữ liệu mượn sách. Hãy thử lại nha.', 'error')
-      } finally {
-        if (!cancelled) setLoading(false)
+        if (cancelled) return
+        console.error('Unable to load borrowing offers and notifications', cause)
+        showToast('Chưa thể tải đề nghị và thông báo mượn sách.', 'error')
       }
     })()
     return () => { cancelled = true }
-  }, [query, refreshKey, statusFilter, supabase, tab, user, showToast])
+  }, [refreshKey, supabase, user, showToast])
+
+  useEffect(() => {
+    if (!supabase || !user || tab !== 'loans') return
+
+    let cancelled = false
+    void (async () => {
+      try {
+        const [loanResult, extensionResult] = await Promise.all([
+          supabase.from('book_loans').select('*').order('created_at', { ascending: false }).limit(200),
+          supabase.from('loan_extensions').select('*').order('created_at', { ascending: false }).limit(200),
+        ])
+        if (loanResult.error) throw loanResult.error
+        if (extensionResult.error) throw extensionResult.error
+        if (cancelled) return
+        setLoans((loanResult.data ?? []) as LoanRow[])
+        setLoanExtensions((extensionResult.data ?? []) as LoanExtensionRow[])
+        setLoansLoaded(true)
+      } catch (cause) {
+        if (cancelled) return
+        console.error('Unable to load loans and extensions', cause)
+        showToast('Chưa thể tải thông tin mượn/trả. Hãy thử lại nha.', 'error')
+        setLoansLoaded(true)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [refreshKey, supabase, tab, user, showToast])
 
   const myLoanData = useMemo(() => {
     if (!user) return { borrowed: [] as LoanRow[], lent: [] as LoanRow[], completed: [] as LoanRow[] }
@@ -355,11 +428,21 @@ export function BorrowingPage() {
   }
 
   const openNotification = async (notification: BorrowingNotificationRow) => {
+    if (!user) return
     if (supabase && !notification.read_at) {
-      await supabase
+      const { data, error } = await supabase
         .from('in_app_notifications')
         .update({ read_at: new Date().toISOString() })
         .eq('id', notification.id)
+        .eq('user_id', user.id)
+        .select('id')
+        .maybeSingle()
+      if (error || !data) {
+        const cause = error ?? new Error('Notification was not updated')
+        console.error('Unable to mark borrowing notification as read', cause)
+        showToast('Chưa thể đánh dấu thông báo đã đọc. Hãy thử lại nha.', 'error')
+        return
+      }
     }
     setNotifications((current) =>
       current.map((item) =>
@@ -453,18 +536,18 @@ export function BorrowingPage() {
         <div className="flex flex-col gap-2 sm:flex-row">
           <label className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} className="field-control pl-9" placeholder="Tìm theo tên sách hoặc tác giả" />
+            <input aria-label="Tìm theo tên sách hoặc tác giả" value={query} onChange={(event) => setQuery(event.target.value)} className="field-control pl-9" placeholder="Tìm theo tên sách hoặc tác giả" />
           </label>
-          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as 'open' | 'all')} className="field-control sm:w-48">
+          <select aria-label="Lọc trạng thái yêu cầu mượn" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as 'open' | 'all')} className="field-control sm:w-48">
             <option value="open">Chưa hoàn tất</option>
             <option value="all">Tất cả trạng thái</option>
           </select>
         </div>
       )}
 
-      {loading ? (
+      {tab === 'loans' ? !loansLoaded && supabase ? (
         <div className="grid gap-3 sm:grid-cols-2">{[0, 1, 2, 3].map((item) => <div key={item} className="glass-card h-48 animate-pulse rounded-2xl" />)}</div>
-      ) : tab === 'loans' ? (
+      ) : (
         <LoanDashboard
           borrowed={myLoanData.borrowed}
           lent={myLoanData.lent}
@@ -475,6 +558,8 @@ export function BorrowingPage() {
           onRequestExtension={(id) => void requestExtension(id)}
           onRespondExtension={(id, accept) => void respondExtension(id, accept)}
         />
+      ) : loading ? (
+        <div className="grid gap-3 sm:grid-cols-2">{[0, 1, 2, 3].map((item) => <div key={item} className="glass-card h-48 animate-pulse rounded-2xl" />)}</div>
       ) : requests.length === 0 ? (
         <EmptyState title="Chưa có yêu cầu phù hợp" description="Thử từ khóa khác hoặc đăng một yêu cầu của riêng bạn." actionLabel="Đăng yêu cầu" onAction={() => setCreateOpen(true)} />
       ) : (
