@@ -10,6 +10,7 @@ import type {
 } from '../types/book'
 import type { UpdateProfileInput, UserProfile } from '../types/user'
 import { bookDescriptionUpdate } from './bookDescription.ts'
+import { isLocalPreviewMode } from './localPreview.ts'
 
 const USERS_KEY = 'sgn_users'
 const BOOKS_KEY = 'sgn_books'
@@ -399,6 +400,7 @@ export const localAdapter = {
 
   async getMyAppRole(userId: string): Promise<'user' | 'admin'> {
     void userId
+    if (isLocalPreviewMode()) return 'user'
     if (import.meta.env.DEV && localStorage.getItem('booki_local_qa_admin_v1') === 'true') {
       return 'admin'
     }

@@ -7,6 +7,7 @@ export interface AuthState {
 }
 
 export interface AuthContextValue extends AuthState {
+  isLocalPreview: boolean
   passwordRecovery: boolean
   sendEmailOtp: (email: string) => Promise<void>
   resendEmailOtp: (email: string) => Promise<void>

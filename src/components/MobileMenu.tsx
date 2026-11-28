@@ -19,13 +19,14 @@ interface MobileMenuProps {
   open: boolean
   onClose: () => void
   user: UserProfile | null
+  isLocalPreview: boolean
   onLogout: () => void
   variant: 'landing' | 'app'
   soundEnabled: boolean
   onToggleSound: () => void
 }
 
-export function MobileMenu({ open, onClose, user, onLogout, variant, soundEnabled, onToggleSound }: MobileMenuProps) {
+export function MobileMenu({ open, onClose, user, isLocalPreview, onLogout, variant, soundEnabled, onToggleSound }: MobileMenuProps) {
   const navigate = useNavigate()
   const location = useLocation()
   const currentPath = location.pathname.replace(/\/+$/, '') || '/'
@@ -229,7 +230,7 @@ export function MobileMenu({ open, onClose, user, onLogout, variant, soundEnable
                     Đăng sách
                   </GradientButton>
                   <Button variant="outline" className="w-full" onClick={() => { onLogout(); onClose() }}>
-                    Đăng xuất
+                    {isLocalPreview ? 'Thoát xem trước' : 'Đăng xuất'}
                   </Button>
                 </>
               ) : (

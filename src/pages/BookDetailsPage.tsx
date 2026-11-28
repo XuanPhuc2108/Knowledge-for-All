@@ -13,6 +13,7 @@ import { getAdapter, getAdapterMode } from '../lib/dataAdapter'
 import { CONDITION_LABELS, EXCHANGE_LABELS, STATUS_LABELS } from '../lib/constants'
 import { formatDistance, haversineDistance } from '../lib/geo'
 import { userFacingError } from '../lib/userFacingError'
+import { classifyBookCoverLuminance, readBookCoverLuminance, type BookCoverTone } from '../lib/bookAmbient.ts'
 import type { Book, BookReportReason, CommunityReview, MemberTrust } from '../types/book'
 
 const REPORT_REASONS: { value: BookReportReason; label: string }[] = [
@@ -47,7 +48,12 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
   const [memberTrust, setMemberTrust] = useState<MemberTrust | null>(null)
   const [memberReviews, setMemberReviews] = useState<CommunityReview[]>([])
   const [trustLoadFailed, setTrustLoadFailed] = useState(false)
+  const [ambientToneState, setAmbientToneState] = useState<{ src: string; tone: BookCoverTone } | null>(null)
   const displayedBook = book?.id === id ? book : initialBook
+  const coverUrl = displayedBook?.imageUrls[0]
+  const ambientTone = ambientToneState && ambientToneState.src === coverUrl
+    ? ambientToneState.tone
+    : 'balanced'
   const ownerId = displayedBook?.ownerId
   const recentBooks = useMemo(
     () => readRecentBooks(displayedBook?.id),
@@ -244,9 +250,24 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
 
   return (
     <div className="book-detail-page relative isolate mx-auto max-w-5xl space-y-5">
-      {displayedBook.imageUrls[0] && (
-        <div className="book-detail-ambient" aria-hidden="true">
-          <img src={displayedBook.imageUrls[0]} alt="" width={800} height={1067} loading="lazy" decoding="async" />
+      {coverUrl && (
+        <div className="book-detail-ambient" data-cover-tone={ambientTone} aria-hidden="true">
+          <img
+            src={coverUrl}
+            alt=""
+            width={800}
+            height={1067}
+            loading="eager"
+            decoding="async"
+            onLoad={(event) => {
+              const luminance = readBookCoverLuminance(event.currentTarget)
+              if (luminance === null) {
+                setAmbientToneState(null)
+                return
+              }
+              setAmbientToneState({ src: coverUrl, tone: classifyBookCoverLuminance(luminance) })
+            }}
+          />
         </div>
       )}
       <button type="button" onClick={() => navigate(-1)} className="filter-chip mb-1 inline-flex items-center gap-2 rounded-full px-3.5 py-2 text-sm">

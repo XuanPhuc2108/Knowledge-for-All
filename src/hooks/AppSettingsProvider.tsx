@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { AppSettingsContext } from './appSettingsContext'
 import type { AppSettings, MotionLevel, MotionPreference } from './appSettingsTypes'
 import { useLocalStorage } from './useLocalStorage'
 
 const DEFAULT_SETTINGS: AppSettings = {
-  theme: 'dark',
+  theme: 'light',
   notificationsEnabled: false,
   motion: 'auto',
   soundEnabled: true,
@@ -54,7 +54,7 @@ export function AppSettingsProvider({ children }: { children: ReactNode }) {
   const initialized = true
   const effectiveMotion = resolveMotionPreference(settings.motion, systemReduced)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
     const applyTheme = () => {
       const effectiveTheme = settings.theme === 'system'
