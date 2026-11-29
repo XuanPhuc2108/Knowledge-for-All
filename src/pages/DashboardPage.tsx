@@ -607,9 +607,15 @@ function CategoryFilterDropdown({
 }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const [openUp, setOpenUp] = useState(false)
-  const [menuPosition, setMenuPosition] = useState<{ left: number; top: number; width: number } | null>(null)
+  const [menuPosition, setMenuPosition] = useState<{
+    left: number
+    top: number
+    width: number
+    maxHeight: number
+  } | null>(null)
   const [activeIndex, setActiveIndex] = useState(0)
   const options = [
     { label: 'Mọi thể loại', value: 'all' },
@@ -620,7 +626,11 @@ function CategoryFilterDropdown({
   useEffect(() => {
     if (!open) return
     const closeOnOutsidePointer = (event: PointerEvent) => {
-      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) {
+      if (
+        event.target instanceof Node
+        && !rootRef.current?.contains(event.target)
+        && !menuRef.current?.contains(event.target)
+      ) {
         setOpen(false)
       }
     }
@@ -628,17 +638,38 @@ function CategoryFilterDropdown({
     return () => document.removeEventListener('pointerdown', closeOnOutsidePointer)
   }, [open])
 
+  useEffect(() => {
+    if (!open) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(false)
+      triggerRef.current?.focus()
+    }
+    document.addEventListener('keydown', closeOnEscape, true)
+    return () => document.removeEventListener('keydown', closeOnEscape, true)
+  }, [open])
+
   const openOptions = () => {
     const rect = triggerRef.current?.getBoundingClientRect()
     const roomBelow = rect ? window.innerHeight - rect.bottom : window.innerHeight
     const roomAbove = rect?.top ?? 0
-    const shouldOpenUp = roomBelow < Math.min(280, window.innerHeight * 0.45) && roomAbove > roomBelow
+    const maxHeight = Math.min(288, window.innerHeight * 0.45)
+    const shouldOpenUp = roomBelow < maxHeight + 8 && roomAbove > roomBelow
+    const availableSpace = shouldOpenUp ? roomAbove - 16 : roomBelow - 16
+    const actualMaxHeight = Math.max(96, Math.min(maxHeight, availableSpace))
     setOpenUp(shouldOpenUp)
-    if (rect) setMenuPosition({
-      left: rect.left,
-      top: shouldOpenUp ? Math.max(8, rect.top - Math.min(288, window.innerHeight * 0.45)) : rect.bottom + 8,
-      width: rect.width,
-    })
+    if (rect) {
+      setMenuPosition({
+        left: rect.left,
+        top: shouldOpenUp
+          ? Math.max(8, rect.top - actualMaxHeight - 8)
+          : Math.min(rect.bottom + 8, window.innerHeight - actualMaxHeight - 8),
+        width: rect.width,
+        maxHeight: actualMaxHeight,
+      })
+    }
     setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0)
     setOpen(true)
   }
@@ -652,11 +683,6 @@ function CategoryFilterDropdown({
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === 'Escape' && open) {
-      event.preventDefault()
-      setOpen(false)
-      return
-    }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       if (!open) {
@@ -683,15 +709,6 @@ function CategoryFilterDropdown({
     <div
       ref={rootRef}
       className="relative min-w-36"
-      onBlur={(event) => {
-        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) {
-          setOpen(false)
-        } else if (!event.relatedTarget) {
-          window.setTimeout(() => {
-            if (!rootRef.current?.contains(document.activeElement)) setOpen(false)
-          }, 0)
-        }
-      }}
     >
       <button
         ref={triggerRef}
@@ -716,6 +733,7 @@ function CategoryFilterDropdown({
         <AnimatePresence>
           {open && (
             <motion.div
+            ref={menuRef}
             id="category-filter-options"
             role="listbox"
             aria-label="Thể loại sách"
@@ -726,9 +744,9 @@ function CategoryFilterDropdown({
             style={{
               position: 'fixed',
               left: menuPosition.left,
-              top: openUp ? undefined : menuPosition.top,
-              bottom: openUp ? window.innerHeight - menuPosition.top : undefined,
+              top: menuPosition.top,
               width: menuPosition.width,
+              maxHeight: menuPosition.maxHeight,
               zIndex: 100,
             }}
             className="max-h-[min(18rem,45dvh)] overflow-y-auto overscroll-contain rounded-[13px] border border-glass/10 bg-[rgb(var(--color-dark-secondary)/.97)] p-1.5 shadow-[0_18px_42px_rgb(0_0_0_/_0.3)] backdrop-blur-xl"

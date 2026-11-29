@@ -49,7 +49,17 @@ test('catalog search finds a far-page book and dropdown closes with Escape', asy
   await expect(page.getByText('Nhà giả kim', { exact: true }).first()).toBeVisible()
 
   await page.getByRole('button', { name: 'Lọc theo thể loại' }).click()
-  await expect(page.getByRole('listbox', { name: 'Thể loại sách' })).toBeVisible()
+  const categoryMenu = page.getByRole('listbox', { name: 'Thể loại sách' })
+  await expect(categoryMenu).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('listbox', { name: 'Thể loại sách' })).toHaveCount(0)
+  await expect(categoryMenu).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Lọc theo thể loại' }).click()
+  await page.getByRole('option', { name: 'Văn học' }).click()
+  await expect(page.getByRole('button', { name: 'Lọc theo thể loại' })).toContainText('Văn học')
+  await expect(categoryMenu).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Lọc theo thể loại' }).click()
+  await page.getByRole('heading', { name: 'Bạn cần tìm sách gì?' }).click()
+  await expect(categoryMenu).toHaveCount(0)
 })
