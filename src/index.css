@@ -1667,6 +1667,7 @@
       0 18px 42px rgb(0 0 0 / 0.12),
       inset 0 1px 0 rgb(var(--color-glass) / 0.06);
     backdrop-filter: blur(18px) saturate(120%);
+    -webkit-backdrop-filter: blur(18px) saturate(120%);
   }
 
   :root[data-theme='light'] .app-sidebar {
@@ -1866,6 +1867,7 @@
   :root[data-motion='full'] .glass-card,
   :root[data-theme='aurora'][data-motion='full'] .app-sidebar {
     backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
   }
 
   @media (hover: hover) and (prefers-reduced-motion: no-preference) {
