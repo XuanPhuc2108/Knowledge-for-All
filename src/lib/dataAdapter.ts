@@ -108,6 +108,13 @@ export interface DataAdapter {
     location: string
     notes?: string
   }): Promise<BookAppointment>
+  proposeAppointmentReschedule(input: {
+    appointmentId: string
+    appointmentAt: string
+    endAt?: string
+    location: string
+    notes?: string
+  }): Promise<BookAppointment>
   respondAppointment(appointmentId: string, action: 'confirm' | 'reject' | 'reschedule' | 'cancel'): Promise<string>
   getConversation(chatId: string, userId: string): Promise<BookConversation | null>
   getChatMessages(chatId: string): Promise<ChatMessage[]>
@@ -1289,16 +1296,23 @@ const supabaseAdapter: DataAdapter = {
 
   async getAppointments() {
     const supabase = getSupabaseClient()!
-    const { data, error } = await supabase
-      .from('book_appointments')
-      .select('*')
-      .order('appointment_at', { ascending: true })
-    if (error) throw new Error(error.message)
-    return (data ?? []).map((row) => ({
+    const data = []
+    for (let from = 0; ; from += 100) {
+      const { data: page, error } = await supabase
+        .from('book_appointments')
+        .select('*')
+        .order('appointment_at', { ascending: true })
+        .range(from, from + 99)
+      if (error) throw new Error(error.message)
+      data.push(...(page ?? []))
+      if (!page || page.length < 100) break
+    }
+    return data.map((row) => ({
       id: row.id,
       kind: row.kind,
       exchangeRequestId: row.exchange_request_id ?? undefined,
       loanId: row.loan_id ?? undefined,
+      rescheduleOf: row.reschedule_of ?? undefined,
       proposerId: row.proposer_id,
       participantA: row.participant_a,
       participantB: row.participant_b,
@@ -1338,6 +1352,45 @@ const supabaseAdapter: DataAdapter = {
       kind: row.kind,
       exchangeRequestId: row.exchange_request_id ?? undefined,
       loanId: row.loan_id ?? undefined,
+      rescheduleOf: row.reschedule_of ?? undefined,
+      proposerId: row.proposer_id,
+      participantA: row.participant_a,
+      participantB: row.participant_b,
+      appointmentAt: row.appointment_at,
+      endAt: row.end_at ?? undefined,
+      location: row.location,
+      notes: row.notes ?? undefined,
+      status: row.status,
+      confirmedBy: row.confirmed_by ?? undefined,
+      confirmedAt: row.confirmed_at ?? undefined,
+      createdAt: row.created_at,
+    }
+  },
+
+  async proposeAppointmentReschedule(input) {
+    const supabase = getSupabaseClient()!
+    const { data, error } = await supabase.rpc('propose_book_appointment_reschedule', {
+      p_appointment_id: input.appointmentId,
+      p_appointment_at: input.appointmentAt,
+      p_end_at: input.endAt ?? null,
+      p_location: input.location,
+      p_notes: input.notes ?? null,
+    })
+    if (error) throw new Error(error.message)
+    const appointmentId = typeof data === 'string' ? data : null
+    if (!appointmentId) throw new Error('Không thể đề xuất giờ mới.')
+    const { data: row, error: loadError } = await supabase
+      .from('book_appointments')
+      .select('*')
+      .eq('id', appointmentId)
+      .single()
+    if (loadError) throw new Error(loadError.message)
+    return {
+      id: row.id,
+      kind: row.kind,
+      exchangeRequestId: row.exchange_request_id ?? undefined,
+      loanId: row.loan_id ?? undefined,
+      rescheduleOf: row.reschedule_of ?? undefined,
       proposerId: row.proposer_id,
       participantA: row.participant_a,
       participantB: row.participant_b,

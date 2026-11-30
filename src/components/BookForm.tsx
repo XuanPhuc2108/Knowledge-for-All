@@ -7,6 +7,7 @@ import { BOOK_CATEGORIES } from '../lib/constants'
 import { validateBookForm } from '../lib/validation'
 import type { BookCondition, CreateBookInput, ExchangeType } from '../types/book'
 import { Button } from './Button'
+import { BookiSelect } from './BookiSelect'
 
 interface BookFormProps {
   initial?: Partial<CreateBookInput>
@@ -51,6 +52,8 @@ export function BookForm({
   const initialCategory = getInitialCategoryState(initial?.category)
   const [categoryChoice, setCategoryChoice] = useState(initialCategory.choice)
   const [customCategory, setCustomCategory] = useState(initialCategory.custom)
+  const [condition, setCondition] = useState<BookCondition>(initial?.condition ?? 'good')
+  const [exchangeType, setExchangeType] = useState<ExchangeType>(initial?.exchangeType ?? 'share')
   const categoryLabel = categoryChoice === OTHER_CATEGORY_VALUE
     ? OTHER_CATEGORY_LABEL
     : categoryChoice
@@ -147,18 +150,20 @@ export function BookForm({
           <label htmlFor="condition" className="mb-1.5 block text-sm font-medium text-text-primary">
             Tình trạng *
           </label>
-          <select
+          <BookiSelect
             id="condition"
             name="condition"
-            defaultValue={initial?.condition ?? 'good'}
-            required
-            className={clsx(liquidControlClass, '[&>option]:bg-dark [&>option]:text-white')}
-          >
-            <option value="new">Mới</option>
-            <option value="good">Tốt</option>
-            <option value="used">Đã dùng</option>
-            <option value="old">Cũ</option>
-          </select>
+            value={condition}
+            onChange={(value) => setCondition(value as BookCondition)}
+            ariaLabel="Chọn tình trạng sách"
+            className="w-full"
+            options={[
+              { value: 'new', label: 'Mới' },
+              { value: 'good', label: 'Tốt' },
+              { value: 'used', label: 'Đã dùng' },
+              { value: 'old', label: 'Cũ' },
+            ]}
+          />
         </div>
       </div>
 
@@ -166,17 +171,19 @@ export function BookForm({
         <label htmlFor="exchangeType" className="mb-1.5 block text-sm font-medium text-text-primary">
           Hình thức *
         </label>
-        <select
+        <BookiSelect
           id="exchangeType"
           name="exchangeType"
-          defaultValue={initial?.exchangeType ?? 'share'}
-          required
-          className={clsx(liquidControlClass, '[&>option]:bg-dark [&>option]:text-white')}
-        >
-          <option value="share">Chia sẻ</option>
-          <option value="exchange">Trao đổi</option>
-          <option value="borrow">Cho mượn</option>
-        </select>
+          value={exchangeType}
+          onChange={(value) => setExchangeType(value as ExchangeType)}
+          ariaLabel="Chọn hình thức chia sẻ sách"
+          className="w-full"
+          options={[
+            { value: 'share', label: 'Chia sẻ' },
+            { value: 'exchange', label: 'Trao đổi' },
+            { value: 'borrow', label: 'Cho mượn' },
+          ]}
+        />
       </div>
 
       <div>

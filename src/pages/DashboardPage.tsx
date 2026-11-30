@@ -4,6 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { BookCard } from '../components/BookCard'
+import { BookiSelect } from '../components/BookiSelect'
 import { EmptyState } from '../components/EmptyState'
 import { GradientButton } from '../components/GradientButton'
 import { useAuth } from '../hooks/useAuthState'
@@ -401,17 +402,18 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
           value={categoryFilter}
           onChange={setCategoryFilter}
         />
-        <select
-          aria-label="Lọc theo tình trạng"
+        <BookiSelect
+          ariaLabel="Lọc theo tình trạng"
           value={statusFilter}
-          onChange={(event) => setStatusFilter(event.target.value as BookStatus | 'all')}
-          className="field-control min-w-36 px-3 py-3 text-sm"
-        >
-          <option value="all">Mọi tình trạng</option>
-          <option value="available">Có sẵn</option>
-          <option value="loaned">Đang cho mượn</option>
-          <option value="exchanged">Đã trao đổi</option>
-        </select>
+          onChange={(value) => setStatusFilter(value as BookStatus | 'all')}
+          className="min-w-36 sm:w-48"
+          options={[
+            { value: 'all', label: 'Mọi tình trạng' },
+            { value: 'available', label: 'Có sẵn' },
+            { value: 'loaned', label: 'Đang cho mượn' },
+            { value: 'exchanged', label: 'Đã trao đổi' },
+          ]}
+        />
       </section>
 
       <div className="mb-6 flex flex-wrap items-center gap-2">
