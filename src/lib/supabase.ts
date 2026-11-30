@@ -61,7 +61,7 @@ export async function signInWithOAuthProvider(
 ) {
   const supabase = getSupabaseClient()
   if (!supabase) {
-    throw new Error('Supabase chưa được cấu hình')
+    throw new Error('Tính năng đăng nhập hiện chưa sẵn sàng.')
   }
   return startOAuthSignIn(supabase.auth, provider, getAuthRedirectUrl(redirectPath))
 }

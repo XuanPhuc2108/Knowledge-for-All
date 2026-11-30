@@ -6,6 +6,7 @@ import { EmptyState } from '../components/EmptyState'
 import { useAuth } from '../hooks/useAuthState'
 import { useToast } from '../hooks/useToast'
 import { getSupabaseClient } from '../lib/supabase'
+import { userFacingError } from '../lib/userFacingError'
 
 type RequestStatus = 'searching' | 'has_offer' | 'confirmed' | 'fulfilled' | 'closed' | 'expired' | 'cancelled'
 type RequestStatusFilter = 'open' | 'all' | RequestStatus
@@ -95,7 +96,7 @@ interface OfferRequestRow {
 const STATUS_LABELS: Record<RequestStatus, string> = {
   searching: 'Đang tìm mượn',
   has_offer: 'Đã có người đề nghị',
-  confirmed: 'Đang chờ xác nhận',
+  confirmed: 'Đang mượn sách',
   fulfilled: 'Đã tìm được sách',
   closed: 'Đã đóng yêu cầu',
   expired: 'Đã hết hạn',
@@ -103,7 +104,7 @@ const STATUS_LABELS: Record<RequestStatus, string> = {
 }
 
 export function BorrowingPage() {
-  const { user, isLocalPreview } = useAuth()
+  const { user } = useAuth()
   const { showToast } = useToast()
   const supabase = getSupabaseClient()
   const [tab, setTab] = useState<'discover' | 'mine' | 'loans'>('discover')
@@ -331,8 +332,12 @@ export function BorrowingPage() {
 
   const createRequest = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!supabase || !user) {
-      showToast('Cần kết nối Supabase và đăng nhập để lưu yêu cầu mượn.', 'error')
+    if (!user) {
+      showToast('Bạn cần đăng nhập để đăng yêu cầu mượn.', 'error')
+      return
+    }
+    if (!supabase) {
+      showToast('Tính năng đăng yêu cầu mượn hiện chưa sẵn sàng.', 'error')
       return
     }
     const form = new FormData(event.currentTarget)
@@ -457,13 +462,17 @@ export function BorrowingPage() {
       showToast(action === 'cancel' ? 'Đã hủy yêu cầu.' : action === 'close' ? 'Đã đóng yêu cầu.' : 'Đã mở lại yêu cầu.', 'success')
     } catch (cause) {
       console.error('Unable to manage borrowing request', cause)
-      showToast('Chưa thể cập nhật yêu cầu. Trạng thái hiện tại có thể đã thay đổi.', 'error')
+      showToast(userFacingError(cause, 'Chưa thể cập nhật yêu cầu. Trạng thái hiện tại có thể đã thay đổi.'), 'error')
     }
   }
 
   const offerToLend = async (request: BorrowingRequestRow) => {
-    if (!supabase || !user) {
-      showToast('Cần kết nối Supabase và đăng nhập để gửi đề nghị.', 'error')
+    if (!user) {
+      showToast('Bạn cần đăng nhập để gửi đề nghị cho mượn.', 'error')
+      return
+    }
+    if (!supabase) {
+      showToast('Tính năng gửi đề nghị cho mượn hiện chưa sẵn sàng.', 'error')
       return
     }
     setOfferTarget(request)
@@ -494,8 +503,9 @@ export function BorrowingPage() {
 
   const submitOffer = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!supabase || !offerTarget) {
-      showToast('Cần kết nối Supabase để gửi đề nghị.', 'error')
+    if (!offerTarget) return
+    if (!supabase) {
+      showToast('Tính năng gửi đề nghị hiện chưa sẵn sàng.', 'error')
       return
     }
     const form = new FormData(event.currentTarget)
@@ -565,7 +575,7 @@ export function BorrowingPage() {
       showToast('Đã đánh dấu trả sách, chờ người cho mượn xác nhận.', 'success')
     } catch (cause) {
       console.error('Unable to mark loan returned', cause)
-      showToast('Chưa thể cập nhật trạng thái trả sách.', 'error')
+      showToast(userFacingError(cause, 'Chưa thể cập nhật trạng thái trả sách.'), 'error')
     }
   }
 
@@ -578,7 +588,7 @@ export function BorrowingPage() {
       showToast('Đã xác nhận nhận lại sách.', 'success')
     } catch (cause) {
       console.error('Unable to confirm returned loan', cause)
-      showToast('Chưa thể xác nhận nhận lại sách.', 'error')
+      showToast(userFacingError(cause, 'Chưa thể xác nhận nhận lại sách.'), 'error')
     }
   }
 
@@ -596,7 +606,7 @@ export function BorrowingPage() {
       return true
     } catch (cause) {
       console.error('Unable to request loan extension', cause)
-      showToast('Chưa thể gửi gia hạn. Ngày mới phải sau ngày hẹn trả hiện tại.', 'error')
+      showToast(userFacingError(cause, 'Chưa thể gửi gia hạn. Ngày mới phải sau ngày hẹn trả hiện tại.'), 'error')
       return false
     }
   }
@@ -613,7 +623,7 @@ export function BorrowingPage() {
       showToast(accept ? 'Đã chấp nhận gia hạn.' : 'Đã từ chối gia hạn.', 'success')
     } catch (cause) {
       console.error('Unable to respond to loan extension', cause)
-      showToast('Chưa thể cập nhật yêu cầu gia hạn.', 'error')
+      showToast(userFacingError(cause, 'Chưa thể cập nhật yêu cầu gia hạn.'), 'error')
     }
   }
 
@@ -658,14 +668,6 @@ export function BorrowingPage() {
           <Send className="h-4 w-4" /> Đăng yêu cầu
         </Button>
       </header>
-
-      {(!supabase || isLocalPreview) && (
-        <p className="rounded-xl border border-accent-yellow/20 bg-accent-yellow/[0.06] p-3 text-sm text-text-muted" role="status">
-          {isLocalPreview
-            ? 'Bản xem trước chỉ lưu dữ liệu trong trình duyệt; các yêu cầu mượn, đề nghị và phiếu mượn thật cần kết nối Supabase.'
-            : 'Supabase chưa được cấu hình. Các thao tác mượn sách đang bị khóa để tránh báo thành công giả.'}
-        </p>
-      )}
 
       {notifications.filter((notification) => !notification.read_at).slice(0, 3).map((notification) => (
         <button
@@ -782,7 +784,7 @@ export function BorrowingPage() {
                 { value: 'all', label: 'Tất cả trạng thái' },
                 { value: 'searching', label: 'Đang tìm mượn' },
                 { value: 'has_offer', label: 'Đã có đề nghị' },
-                { value: 'confirmed', label: 'Đang chờ xác nhận' },
+                { value: 'confirmed', label: 'Đang mượn sách' },
                 { value: 'fulfilled', label: 'Đã tìm được sách' },
                 { value: 'closed', label: 'Đã đóng' },
                 { value: 'expired', label: 'Đã hết hạn' },
@@ -887,10 +889,10 @@ export function BorrowingPage() {
                     {['searching', 'has_offer'].includes(request.status) && (
                       <Button size="sm" variant="outline" onClick={() => setEditTarget(request)}>Sửa yêu cầu</Button>
                     )}
-                    {['searching', 'has_offer', 'confirmed'].includes(request.status) && (
+                    {['searching', 'has_offer'].includes(request.status) && (
                       <Button size="sm" variant="outline" onClick={() => void manageRequest(request, 'cancel')}>Hủy yêu cầu</Button>
                     )}
-                    {['confirmed', 'fulfilled'].includes(request.status) && (
+                    {request.status === 'fulfilled' && (
                       <Button size="sm" variant="outline" onClick={() => void manageRequest(request, 'close')}>Đóng yêu cầu</Button>
                     )}
                     {['cancelled', 'closed', 'expired'].includes(request.status) && (

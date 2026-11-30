@@ -117,7 +117,7 @@ export async function verifyEmailOtp(
 ) {
   const normalizedEmail = normalizeEmailAddress(email)
   if (!normalizedEmail) throw new Error('Địa chỉ email chưa đúng định dạng.')
-  if (!isValidEmailOtp(token)) throw new Error('Mã OTP gồm 6 chữ số nha.')
+  if (!isValidEmailOtp(token)) throw new Error('Mã xác nhận gồm 6 chữ số nha.')
   const { data, error } = await auth.verifyOtp({
     email: normalizedEmail,
     token: token.trim(),
@@ -128,7 +128,7 @@ export async function verifyEmailOtp(
     !data.user?.email_confirmed_at
     || data.user.email?.toLowerCase() !== normalizedEmail
   ) {
-    throw new Error('Mã OTP chưa xác nhận được email. Vui lòng kiểm tra lại mã OTP.')
+    throw new Error('Không thể xác nhận email bằng mã này. Vui lòng kiểm tra lại.')
   }
   return data.user
 }
@@ -161,7 +161,7 @@ export async function loginWithEmail(
   })
   if (error) {
     if (/email not confirmed/i.test(error.message)) {
-      throw new Error('Xác nhận email bằng mã OTP trước khi đăng nhập.')
+      throw new Error('Hãy xác nhận email bằng mã gửi đến hộp thư trước khi đăng nhập.')
     }
     throw new Error(error.message)
   }
@@ -171,7 +171,7 @@ export async function loginWithEmail(
   ) {
     const { error: signOutError } = await auth.signOut({ scope: 'local' })
     if (signOutError) throw new Error(signOutError.message)
-    throw new Error('Xác nhận email bằng mã OTP trước khi đăng nhập.')
+    throw new Error('Hãy xác nhận email bằng mã gửi đến hộp thư trước khi đăng nhập.')
   }
 
   return initializeProfile()

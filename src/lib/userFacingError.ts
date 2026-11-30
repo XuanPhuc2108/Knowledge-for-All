@@ -18,16 +18,16 @@ const TECHNICAL_ERROR_PATTERNS = [
 ]
 
 const SAFE_VIETNAMESE_MESSAGES = [
-  'Xác nhận email bằng mã OTP trước khi sử dụng tài khoản.',
-  'Xác nhận email bằng mã OTP trước khi đăng nhập.',
-  'Mã OTP chưa xác nhận được email.',
+  'Xác nhận email bằng mã gửi đến hộp thư trước khi sử dụng tài khoản.',
+  'Hãy xác nhận email bằng mã gửi đến hộp thư trước khi đăng nhập.',
+  'Không thể xác nhận email bằng mã này.',
   'Email hoặc mật khẩu không đúng',
   'Email hoặc mật khẩu không đúng.',
   'Mật khẩu hiện tại không đúng',
   'Đăng nhập để lưu sách yêu thích',
   'Đang tải sách yêu thích, vui lòng thử lại.',
   'Bạn đã báo cáo sách này',
-  'Xác nhận email cần được cấu hình qua Supabase',
+  'Tính năng xác nhận email hiện chưa khả dụng.',
   'Không tìm thấy tài khoản',
   'Không tìm thấy người dùng',
   'Không tìm thấy sách',
@@ -36,11 +36,11 @@ const SAFE_VIETNAMESE_MESSAGES = [
   'Bạn không thể gửi đề nghị cho sách của mình.',
   'Không thể cập nhật đề nghị này.',
   'Không thể hủy đề nghị này.',
-  'Xác nhận hoàn tất cần kết nối Supabase.',
-  'Tin nhắn giữa các thành viên cần kết nối Supabase.',
-  'Đánh giá sau tương tác cần kết nối Supabase.',
-  'Quản lý vai trò cần kết nối Supabase.',
-  'Công cụ kiểm duyệt chỉ khả dụng khi đã kết nối Supabase.',
+  'Tính năng xác nhận hoàn tất hiện chưa khả dụng.',
+  'Tính năng gửi tin nhắn hiện chưa khả dụng.',
+  'Tính năng gửi đánh giá hiện chưa khả dụng.',
+  'Tính năng quản lý quyền thành viên hiện chưa khả dụng.',
+  'Công cụ kiểm duyệt hiện chưa khả dụng.',
   'Chưa được cấu hình',
 ]
 
@@ -52,14 +52,34 @@ const KNOWN_DOMAIN_ERRORS: Record<string, string> = {
   'This interaction cannot be completed': 'Lượt kết nối này chưa thể xác nhận hoàn tất.',
   'A completed interaction is required to review': 'Chỉ có thể gửi phản hồi sau khi hai bên xác nhận hoàn tất.',
   'An active request already exists for this book': 'Bạn đã có một lời đề nghị đang chờ hoặc đang kết nối về sách này.',
+  'An active loan prevents this request from being cancelled or closed': 'Không thể hủy hoặc đóng yêu cầu khi khoản mượn vẫn đang diễn ra. Hoàn tất việc trả sách trước nha.',
+  'Authentication required': 'Phiên đăng nhập không còn hiệu lực. Đăng nhập lại rồi thử nha.',
+  'This request cannot be cancelled': 'Yêu cầu này không thể hủy ở trạng thái hiện tại.',
+  'Only a confirmed or fulfilled request can be closed': 'Chỉ có thể đóng yêu cầu đã tìm được sách.',
+  'A request with an active loan cannot be reopened': 'Không thể mở lại yêu cầu khi khoản mượn vẫn đang hoạt động.',
+  'Only the borrower can request an extension': 'Chỉ người mượn mới có thể gửi yêu cầu gia hạn.',
+  'Only the lender can respond': 'Chỉ người cho mượn mới có thể phản hồi yêu cầu gia hạn.',
+  'Only the borrower can mark return': 'Chỉ người mượn mới có thể đánh dấu đã trả sách.',
+  'Loan cannot be marked returned': 'Khoản mượn này không thể chuyển sang trạng thái đã trả.',
+  'Only the lender can confirm receipt': 'Chỉ người cho mượn mới có thể xác nhận đã nhận sách.',
+  'Return is not awaiting confirmation': 'Khoản mượn chưa ở trạng thái chờ xác nhận trả.',
+  'Loan not found': 'Không tìm thấy khoản mượn này.',
+  'Extension not found': 'Không tìm thấy yêu cầu gia hạn này.',
+  'Extension already resolved': 'Yêu cầu gia hạn này đã được xử lý.',
+  'A pending extension already exists': 'Đã có một yêu cầu gia hạn đang chờ phản hồi.',
+  'Loan is not active': 'Chỉ có thể gia hạn khi khoản mượn còn hoạt động.',
+  'Loan is no longer active': 'Khoản mượn đã kết thúc; yêu cầu gia hạn không còn hiệu lực.',
+  'Requested date must be in the future': 'Ngày trả mới cần sau hôm nay.',
+  'Requested date must extend the deadline': 'Ngày trả mới cần sau hạn trả hiện tại.',
+  'Extension reason is too long': 'Lý do gia hạn không được dài quá 500 ký tự.',
   'This book already has an active accepted request': 'Sách này đang được kết nối với một thành viên khác.',
   'Another request is already accepted for this book': 'Sách này đang được kết nối với một thành viên khác.',
   'Book is no longer available': 'Sách này hiện không còn khả dụng.',
   'Request not found': 'Không tìm thấy lời đề nghị này.',
   'Invalid login credentials': 'Email hoặc mật khẩu không đúng.',
   'Email not confirmed': 'Hãy xác nhận email trước khi đăng nhập.',
-  'Token has expired or is invalid': 'Mã OTP đã hết hạn hoặc không chính xác. Hãy gửi mã mới.',
-  'Token is invalid or has expired': 'Mã OTP đã hết hạn hoặc không chính xác. Hãy gửi mã mới.',
+  'Token has expired or is invalid': 'Mã xác nhận đã hết hạn hoặc không chính xác. Hãy gửi mã mới.',
+  'Token is invalid or has expired': 'Mã xác nhận đã hết hạn hoặc không chính xác. Hãy gửi mã mới.',
   'Message must contain 10 to 1000 characters': 'Lời nhắn cần dài từ 10 đến 1000 ký tự.',
   'Auth session missing!': 'Phiên đăng nhập không còn hiệu lực. Đăng nhập lại để tiếp tục nha.',
 }
@@ -72,26 +92,26 @@ export function classifyUserFacingErrorMessage(
 ): string | undefined {
   const normalized = message.trim()
   if (!normalized) return undefined
-  const { context, bucket = 'book-covers', statusCode } = options
+  const { context, statusCode } = options
 
   if (/user already registered|email.{0,30}already registered|already.{0,20}registered/i.test(normalized)) {
     return 'Chưa thể tạo tài khoản. Nếu bạn đã có tài khoản, hãy đăng nhập hoặc dùng tính năng quên mật khẩu nha.'
   }
 
   if (/unsupported provider|provider.{0,30}(?:not enabled|disabled)|provider_not_enabled/i.test(normalized)) {
-    return 'Phương thức đăng nhập này chưa được bật trong Supabase. Hãy thử cách khác nha.'
+    return 'Cách đăng nhập này hiện chưa sẵn sàng. Hãy thử đăng nhập bằng email nha.'
   }
   if (/redirect_uri_mismatch|redirect[ _-]?(?:uri|url).{0,40}(?:mismatch|not allowed|invalid)/i.test(normalized)) {
-    return 'URL chuyển hướng chưa được cho phép trong Supabase. Hãy kiểm tra danh sách Redirect URLs.'
+    return 'Chưa thể hoàn tất đăng nhập lúc này. Hãy thử lại hoặc đăng nhập bằng email nha.'
   }
   if (/rate.?limit|too many requests/i.test(normalized)) {
     return 'Bạn vừa thử quá nhiều lần. Chờ một chút rồi thử lại nha.'
   }
   if (/email not confirmed/i.test(normalized)) {
-    return 'Xác nhận email bằng mã OTP trước khi đăng nhập.'
+    return 'Hãy xác nhận email bằng mã gửi đến hộp thư trước khi đăng nhập.'
   }
   if (/token has expired|token is invalid|invalid.*otp|otp.*expired/i.test(normalized)) {
-    return 'Mã OTP đã hết hạn hoặc không chính xác. Hãy gửi mã mới.'
+    return 'Mã xác nhận đã hết hạn hoặc không chính xác. Hãy gửi mã mới.'
   }
 
   if (/failed to fetch|fetch failed|networkerror|network request failed|request timed out|timed out|timeout|temporary connection failure|connection (?:reset|refused|closed)/i.test(normalized)) {
@@ -106,7 +126,7 @@ export function classifyUserFacingErrorMessage(
   if (
     /bucket(?:\s+(?:not found|does not exist)|\s+.*(?:missing|not found))|storage bucket.*(?:missing|not found)|missing.*bucket/i.test(normalized)
   ) {
-    return `Kho lưu trữ ảnh chưa được cấu hình. Kiểm tra bucket ${bucket} trong Supabase nha.`
+    return 'Chưa thể tải ảnh lên lúc này. Hãy thử lại sau nha.'
   }
   if (context === 'storage' && (statusCode === '413' || /(?:maximum|exceed|too large).{0,40}(?:size|limit)|(?:size|limit).{0,40}(?:maximum|exceed|too large)/i.test(normalized))) {
     return 'Ảnh sau khi tối ưu vẫn vượt quá giới hạn 5 MB. Hãy chọn ảnh khác nha.'
@@ -120,16 +140,16 @@ export function classifyUserFacingErrorMessage(
     context === 'storage' &&
     (statusCode === '403' || /permission denied|not allowed to upload|row-level security|rls policy|storage policy|policy.*storage/i.test(normalized))
   ) {
-    return 'Chưa có quyền tải ảnh lên kho lưu trữ. Kiểm tra Storage Policy trong Supabase nha.'
+    return 'Chưa thể tải ảnh lên lúc này. Hãy thử lại sau nha.'
   }
   if (context === 'storage') {
-    return 'Không thể tải ảnh lên kho lưu trữ. Kiểm tra cấu hình Storage rồi thử lại nha.'
+    return 'Không thể tải ảnh lên. Hãy thử lại sau nha.'
   }
   if (
     context === 'database' ||
     /schema cache|could not find (?:the )?(?:table|relationship|column)|relation .+ does not exist|column .+ does not exist|violates .+ constraint|duplicate key|invalid input syntax|^(?:pgrst|postgrest|22p02|235\d{2})\b/i.test(normalized)
   ) {
-    return 'Chưa thể lưu bài đăng. Dữ liệu hoặc cấu hình máy chủ đang có vấn đề.'
+    return 'Chưa thể lưu nội dung. Hãy thử lại sau nha.'
   }
   return undefined
 }

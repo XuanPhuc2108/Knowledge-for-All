@@ -76,14 +76,14 @@ test('only genuine network failures receive the unstable-connection message', ()
   )
   assert.equal(
     userFacingError(new Error('Bucket not found'), 'Chưa thể đăng sách.'),
-    'Kho lưu trữ ảnh chưa được cấu hình. Kiểm tra bucket book-covers trong Supabase nha.',
+    'Chưa thể tải ảnh lên lúc này. Hãy thử lại sau nha.',
   )
   assert.equal(
     classifyUserFacingErrorMessage('new row violates row-level security policy', {
       context: 'storage',
       bucket: 'book-covers',
     }),
-    'Chưa có quyền tải ảnh lên kho lưu trữ. Kiểm tra Storage Policy trong Supabase nha.',
+    'Chưa thể tải ảnh lên lúc này. Hãy thử lại sau nha.',
   )
   assert.equal(
     classifyUserFacingErrorMessage('Request entity too large', {
@@ -96,10 +96,21 @@ test('only genuine network failures receive the unstable-connection message', ()
     classifyUserFacingErrorMessage('duplicate key violates unique constraint', {
       context: 'database',
     }),
-    'Chưa thể lưu bài đăng. Dữ liệu hoặc cấu hình máy chủ đang có vấn đề.',
+    'Chưa thể lưu nội dung. Hãy thử lại sau nha.',
   )
   assert.equal(
     classifyUserFacingErrorMessage('Unexpected storage error', { context: 'storage' }),
-    'Không thể tải ảnh lên kho lưu trữ. Kiểm tra cấu hình Storage rồi thử lại nha.',
+    'Không thể tải ảnh lên. Hãy thử lại sau nha.',
+  )
+})
+
+test('borrowing lifecycle errors are translated to actionable Vietnamese messages', () => {
+  assert.equal(
+    userFacingError(new Error('An active loan prevents this request from being cancelled or closed'), 'fallback'),
+    'Không thể hủy hoặc đóng yêu cầu khi khoản mượn vẫn đang diễn ra. Hoàn tất việc trả sách trước nha.',
+  )
+  assert.equal(
+    userFacingError(new Error('Requested date must be in the future'), 'fallback'),
+    'Ngày trả mới cần sau hôm nay.',
   )
 })

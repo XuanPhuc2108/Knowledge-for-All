@@ -81,13 +81,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [isLocalPreview, refreshUser])
 
   const sendEmailOtp = useCallback(async (email: string) => {
-    if (isLocalPreview) throw new Error('Email OTP không khả dụng trong chế độ xem trước cục bộ.')
+    if (isLocalPreview) throw new Error('Chưa thể gửi mã xác nhận lúc này. Hãy thử lại sau.')
     setError(null)
     await getAdapter().sendEmailOtp(email)
   }, [isLocalPreview])
 
   const resendEmailOtp = useCallback(async (email: string) => {
-    if (isLocalPreview) throw new Error('Email OTP không khả dụng trong chế độ xem trước cục bộ.')
+    if (isLocalPreview) throw new Error('Chưa thể gửi mã xác nhận lúc này. Hãy thử lại sau.')
     setError(null)
     await getAdapter().resendEmailOtp(email)
   }, [isLocalPreview])
@@ -101,7 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return profile
     } catch (e) {
       console.error('Unable to verify the passwordless email OTP', e)
-      setError(userFacingError(e, 'Mã OTP không chính xác hoặc đã hết hạn. Vui lòng thử lại.'))
+      setError(userFacingError(e, 'Mã xác nhận không chính xác hoặc đã hết hạn. Vui lòng thử lại.'))
       throw e
     }
   }, [isLocalPreview])
@@ -184,7 +184,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [isLocalPreview, user])
 
   const updateProfile = useCallback(async (data: Partial<UserProfile>) => {
-    if (isLocalPreview) throw new Error('Hồ sơ xem trước không thể cập nhật vào máy chủ.')
+    if (isLocalPreview) throw new Error('Không thể cập nhật hồ sơ trong bản dùng thử.')
     if (!user) throw new Error('Chưa đăng nhập')
     const updated = await getAdapter().updateProfile(user.id, data)
     setUser(updated)

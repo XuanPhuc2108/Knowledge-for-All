@@ -110,7 +110,7 @@ export function AppLayout() {
           )}
           {isLocalPreview && (
             <p className="mb-6 -mt-5 text-xs text-text-muted" role="status">
-              Bản xem trước: dữ liệu chỉ ở trình duyệt, không gửi tới Supabase.
+              Bản dùng thử: thay đổi chỉ lưu trên thiết bị này.
             </p>
           )}
           <Outlet context={{ role, roleError } satisfies AppLayoutContext} />

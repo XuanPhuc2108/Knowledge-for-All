@@ -460,7 +460,7 @@ const supabaseAdapter: DataAdapter = {
     if (user.app_metadata.provider === 'email' && !user.email_confirmed_at) {
       const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' })
       if (signOutError) throw new Error(signOutError.message)
-      throw new Error('Xác nhận email bằng mã OTP trước khi sử dụng tài khoản.')
+      throw new Error('Xác nhận email bằng mã gửi đến hộp thư trước khi sử dụng tài khoản.')
     }
     const { data, error } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle()
     if (data) return mapProfile(data)
@@ -630,7 +630,7 @@ const supabaseAdapter: DataAdapter = {
 
   async getPublicBookCount() {
     const supabase = getAnonymousSupabaseClient()
-    if (!supabase) throw new Error('Supabase chưa được cấu hình.')
+    if (!supabase) throw new Error('Tính năng này hiện chưa sẵn sàng.')
     return fetchPublicBookCount(supabase)
   },
 

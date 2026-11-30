@@ -69,9 +69,9 @@ export function Navbar({ variant = 'landing' }: { variant?: 'landing' | 'app' })
               <span
                 className="local-preview-badge"
                 role="status"
-                title="Member · preview@example.test · Tài khoản demo cục bộ"
+                title="Tài khoản trải nghiệm"
               >
-                LOCAL PREVIEW
+                BẢN THỬ NGHIỆM
               </span>
             )}
           </Link>

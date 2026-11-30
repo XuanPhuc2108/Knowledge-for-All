@@ -293,7 +293,7 @@ export function SettingsPage() {
         <dl className="mt-4 grid gap-3 sm:grid-cols-2">
           <ReadOnlyValue label="Tên" value={user.fullName} />
           <ReadOnlyValue label="Email đăng nhập" value={user.email} />
-          <ReadOnlyValue label="Chế độ lưu trữ" value={getAdapterMode() === 'supabase' ? 'Supabase' : 'Chỉ trên thiết bị'} />
+          <ReadOnlyValue label="Nơi lưu dữ liệu" value={getAdapterMode() === 'supabase' ? 'Trực tuyến' : 'Trên thiết bị này'} />
         </dl>
       </section>
 
@@ -578,12 +578,10 @@ export function SettingsPage() {
       <section id="security" className="settings-panel">
         <SectionHeading
           title="Bảo mật"
-          detail={isLocalPreview ? 'Tài khoản demo không có phiên xác thực thật.' : 'Đổi mật khẩu cần xác minh mật khẩu hiện tại.'}
+          detail={isLocalPreview ? 'Không thể đổi mật khẩu trong bản dùng thử.' : 'Đổi mật khẩu cần xác minh mật khẩu hiện tại.'}
         />
         {isLocalPreview ? (
-          <p className="mt-4 text-sm text-text-muted" role="status">
-            Quản lý mật khẩu chỉ khả dụng với tài khoản Supabase đã xác thực.
-          </p>
+          null
         ) : (
           <form onSubmit={(event) => void updatePassword(event)} className="mt-4 max-w-xl space-y-3">
             <TextField id="current-password" label="Mật khẩu hiện tại" value={currentPassword} onChange={setCurrentPassword} type="password" required autoComplete="current-password" />
@@ -601,18 +599,18 @@ export function SettingsPage() {
         <div>
           <h2 className="font-bold text-text-primary">Phiên đăng nhập</h2>
           <p className="mt-1 text-sm text-text-muted">
-            {isLocalPreview ? 'Thoát khỏi phiên xem trước trên thiết bị này.' : 'Đăng xuất khỏi tài khoản trên thiết bị này.'}
+            {isLocalPreview ? 'Thoát khỏi tài khoản dùng thử trên thiết bị này.' : 'Đăng xuất khỏi tài khoản trên thiết bị này.'}
           </p>
         </div>
         <Button variant="outline" onClick={() => void handleLogout()}>
-          {isLocalPreview ? 'Thoát xem trước' : 'Đăng xuất'}
+          {isLocalPreview ? 'Thoát tài khoản dùng thử' : 'Đăng xuất'}
         </Button>
       </section>
 
       {isLocalPreview ? (
         <section className="settings-panel">
-          <h2 className="font-bold text-text-primary">Tài khoản demo</h2>
-          <p className="mt-1 text-sm text-text-muted">Tài khoản xem trước không có hồ sơ máy chủ để xóa.</p>
+          <h2 className="font-bold text-text-primary">Tài khoản dùng thử</h2>
+          <p className="mt-1 text-sm text-text-muted">Tài khoản dùng thử không có dữ liệu trực tuyến để xóa.</p>
         </section>
       ) : (
         <section className="rounded-2xl border border-accent-rose/25 bg-accent-rose/[0.045] p-5 shadow-[0_12px_32px_rgb(0_0_0_/_0.08)]">
@@ -636,7 +634,7 @@ export function SettingsPage() {
           >
             <h2 id="delete-account-title" className="text-lg font-bold text-text-primary">Xác nhận xóa tài khoản</h2>
             <p className="mt-2 text-sm leading-relaxed text-text-muted">
-              Thao tác sẽ xóa tài khoản Supabase và các dữ liệu gắn với tài khoản theo chính sách cơ sở dữ liệu.
+              Thao tác này sẽ xóa tài khoản và dữ liệu liên quan. Việc xóa không thể hoàn tác.
               Nhập <strong className="text-accent-rose">XOA</strong> để xác nhận.
             </p>
             <label htmlFor="delete-confirmation" className="mt-4 block text-sm font-medium">Mã xác nhận</label>
