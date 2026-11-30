@@ -110,6 +110,7 @@ export interface BookAppointment {
   kind: 'exchange' | 'return'
   exchangeRequestId?: string
   loanId?: string
+  rescheduleOf?: string
   proposerId: string
   participantA: string
   participantB: string
@@ -117,7 +118,7 @@ export interface BookAppointment {
   endAt?: string
   location: string
   notes?: string
-  status: 'proposed' | 'confirmed' | 'reschedule_requested' | 'rejected' | 'cancelled' | 'completed' | 'expired'
+  status: 'proposed' | 'confirmed' | 'reschedule_requested' | 'rejected' | 'cancelled' | 'completed' | 'expired' | 'rescheduled'
   confirmedBy?: string
   confirmedAt?: string
   createdAt: string

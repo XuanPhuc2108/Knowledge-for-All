@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { BookCard } from '../components/BookCard'
 import { Button } from '../components/Button'
+import { BookiSelect } from '../components/BookiSelect'
 import { EmptyState } from '../components/EmptyState'
 import { useAuth } from '../hooks/useAuthState'
 import { useMyBooks } from '../hooks/useBooks'
@@ -158,17 +159,18 @@ export function MyBooksPage() {
               )}
               <div className="settings-panel !p-3">
                 <label className="mb-1.5 block text-xs font-medium text-text-muted" htmlFor={`status-${book.id}`}>Tình trạng bài đăng</label>
-                <select
+                <BookiSelect
                   id={`status-${book.id}`}
                   value={book.status}
                   disabled={updatingId === book.id}
-                  onChange={(event) => void handleStatusChange(book.id, event.target.value as BookStatus)}
-                  className="w-full rounded-lg border border-glass bg-dark px-3 py-2 text-sm text-text-primary"
-                >
-                  {(['available', 'loaned', 'exchanged'] as const).map((status) => (
-                    <option key={status} value={status}>{STATUS_LABELS[status]}</option>
-                  ))}
-                </select>
+                  ariaLabel={`Tình trạng bài đăng ${book.title}`}
+                  onChange={(value) => void handleStatusChange(book.id, value as BookStatus)}
+                  className="w-full"
+                  options={(['available', 'loaned', 'exchanged'] as const).map((status) => ({
+                    value: status,
+                    label: STATUS_LABELS[status],
+                  }))}
+                />
                 <p className="mt-2 text-xs text-text-muted">
                   Đăng ngày {new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium' }).format(new Date(book.createdAt))}
                 </p>

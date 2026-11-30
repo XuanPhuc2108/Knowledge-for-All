@@ -458,6 +458,7 @@ export const localAdapter = {
       kind: input.kind,
       exchangeRequestId: input.exchangeRequestId,
       loanId: input.loanId,
+      rescheduleOf: undefined,
       proposerId: actorId,
       participantA: actorId,
       participantB: actorId,
@@ -471,6 +472,38 @@ export const localAdapter = {
     appointments.push(appointment)
     localStorage.setItem(APPOINTMENTS_KEY, JSON.stringify(appointments))
     return appointment
+  },
+
+  async proposeAppointmentReschedule(input: {
+    appointmentId: string
+    appointmentAt: string
+    endAt?: string
+    location: string
+    notes?: string
+  }): Promise<BookAppointment> {
+    const actorId = getSessionUserId()
+    if (!actorId) throw new Error('Cần đăng nhập để đổi lịch hẹn.')
+    const appointments = JSON.parse(localStorage.getItem(APPOINTMENTS_KEY) ?? '[]') as BookAppointment[]
+    const current = appointments.find((item) => item.id === input.appointmentId)
+    if (!current) throw new Error('Không tìm thấy lịch hẹn.')
+    if (current.status !== 'confirmed') throw new Error('Chỉ có thể đề xuất đổi lịch đã xác nhận.')
+    const replacement: BookAppointment = {
+      ...current,
+      id: generateId(),
+      proposerId: actorId,
+      appointmentAt: input.appointmentAt,
+      endAt: input.endAt,
+      location: input.location.trim(),
+      notes: input.notes?.trim(),
+      rescheduleOf: current.id,
+      status: 'proposed',
+      confirmedBy: undefined,
+      confirmedAt: undefined,
+      createdAt: now(),
+    }
+    appointments.push(replacement)
+    localStorage.setItem(APPOINTMENTS_KEY, JSON.stringify(appointments))
+    return replacement
   },
 
   async respondAppointment(appointmentId: string, action: 'confirm' | 'reject' | 'reschedule' | 'cancel'): Promise<string> {

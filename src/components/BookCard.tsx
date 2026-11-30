@@ -31,8 +31,7 @@ export function BookCard({
   return (
     <article
       className={clsx(
-        'glass-card group overflow-hidden rounded-card transition-[border-color,box-shadow,transform] duration-200 ease-out lg:rounded-card-lg',
-        'hover:-translate-y-1 hover:border-amber-400/30 hover:shadow-[0_24px_58px_rgb(0_0_0_/_0.2)]',
+        'glass-card book-card group overflow-hidden rounded-card transition-[border-color,box-shadow,transform] duration-200 ease-out lg:rounded-card-lg',
         'w-full',
       )}
     >
@@ -179,7 +178,7 @@ function BookCardCover({
           : '(max-width: 640px) 92vw, (max-width: 1280px) 44vw, 360px'}
         wrapperClassName={compact ? 'mx-auto h-full w-full p-3' : 'h-full w-full'}
         className={clsx(
-          'h-full w-full rounded-xl transition-transform duration-500 group-hover:scale-[1.035] motion-reduce:transition-none motion-reduce:group-hover:scale-100',
+          'book-card-cover h-full w-full rounded-xl transition-transform duration-300 motion-reduce:transition-none',
           compact ? 'object-contain' : 'object-cover',
         )}
       />
