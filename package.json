@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "test": "node --experimental-strip-types --test tests/authFlow.test.ts tests/bookCreatePipeline.test.ts tests/bookImageEditor.test.ts tests/bookImageFlow.test.ts tests/bookSharing.test.ts tests/bookiGuard.test.ts tests/borrowingScheduleMigrations.test.ts tests/exchangeScheduleMigration.test.ts tests/localPreview.test.ts tests/publicBookCount.test.ts tests/syntheticUsers.test.mjs",
+    "test": "node --experimental-strip-types --test tests/authFlow.test.ts tests/bookCreatePipeline.test.ts tests/bookImageEditor.test.ts tests/bookImageFlow.test.ts tests/bookSharing.test.ts tests/bookiGuard.test.ts tests/borrowingScheduleMigrations.test.ts tests/exchangeScheduleMigration.test.ts tests/localPreview.test.ts tests/publicBookCount.test.ts tests/staticAssetDelivery.test.ts tests/syntheticUsers.test.mjs",
     "test:guard": "node --experimental-strip-types --test tests/bookiGuard.test.ts",
     "test:e2e": "playwright test",
     "qa:users": "node --experimental-strip-types scripts/synthetic-users.mjs generate --local",
