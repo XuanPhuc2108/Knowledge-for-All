@@ -80,7 +80,7 @@ test('email OTP verification rejects an unconfirmed or mismatched email', async 
         error: null,
       }),
     }, 'reader@example.com', '123456'),
-    /chưa xác nhận được email/i,
+    /không thể xác nhận email bằng mã này/i,
   )
 })
 
@@ -113,7 +113,7 @@ test('an invalid or expired OTP remains a verification error, not a profile erro
     }),
     (error: Error) => {
       assert.equal(error.message, failure.message)
-      assert.equal(userFacingError(error, 'fallback'), 'Mã OTP đã hết hạn hoặc không chính xác. Hãy gửi mã mới.')
+      assert.equal(userFacingError(error, 'fallback'), 'Mã xác nhận đã hết hạn hoặc không chính xác. Hãy gửi mã mới.')
       return true
     },
   )
@@ -133,7 +133,7 @@ test('unconfirmed OTP responses do not initialize or authenticate the profile', 
       initializeProfileCalled = true
       return profile
     }),
-    /chưa xác nhận được email/i,
+    /không thể xác nhận email bằng mã này/i,
   )
   assert.equal(initializeProfileCalled, false)
 })
@@ -207,7 +207,7 @@ test('unconfirmed users cannot complete login even if Auth returns a session', a
       initialized = true
       return profile
     }),
-    /Xác nhận email bằng mã OTP/,
+    /Hãy xác nhận email bằng mã gửi đến hộp thư/,
   )
   assert.equal(signedOut, true)
   assert.equal(initialized, false)
@@ -284,13 +284,13 @@ test('auth callback URLs use the configured origin and safe app paths', () => {
 
 test('email confirmation detection is case-insensitive', () => {
   assert.equal(isEmailConfirmationRequired('Email not confirmed'), true)
-  assert.equal(isEmailConfirmationRequired('Xác nhận email bằng mã OTP trước khi đăng nhập.'), true)
+  assert.equal(isEmailConfirmationRequired('Hãy xác nhận email bằng mã gửi đến hộp thư trước khi đăng nhập.'), true)
   assert.equal(isEmailConfirmationRequired('Invalid login credentials'), false)
 })
 
 test('common auth setup failures are translated into actionable Vietnamese messages', () => {
-  assert.match(userFacingError(new Error('Unsupported provider'), 'fallback'), /chưa được bật trong Supabase/)
-  assert.match(userFacingError(new Error('redirect_uri_mismatch'), 'fallback'), /Supabase.*Redirect URLs/)
+  assert.match(userFacingError(new Error('Unsupported provider'), 'fallback'), /chưa sẵn sàng/)
+  assert.match(userFacingError(new Error('redirect_uri_mismatch'), 'fallback'), /đăng nhập bằng email/)
   const duplicateRegistrationMessage = userFacingError(new Error('User already registered'), 'fallback')
   assert.match(duplicateRegistrationMessage, /Nếu bạn đã có tài khoản/)
   assert.doesNotMatch(duplicateRegistrationMessage, /Email này đã có tài khoản/)
@@ -315,7 +315,7 @@ test('local fallback strips legacy password hashes and does not authenticate pas
     assert.equal('passwordHash' in JSON.parse(values.get('sgn_users')!)[0], false)
     await assert.rejects(
       localAdapter.login({ email: profile.email, password: 'anything' }),
-      /cần Supabase Auth/,
+      /hiện chưa khả dụng/,
     )
   } finally {
     if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage)

@@ -273,12 +273,12 @@ export function SchedulePage() {
       {(isLocalPreview || !supabase) && (
         <p className="rounded-xl border border-accent-yellow/20 bg-accent-yellow/[0.06] p-3 text-sm text-text-muted" role="status">
           {isLocalPreview
-            ? 'Bản xem trước lưu lịch trong trình duyệt; lịch mời người tham gia và nhắc hạn thật cần Supabase.'
-            : 'Supabase chưa được cấu hình. Các lịch cục bộ không gửi lời mời tới người tham gia.'}
+            ? 'Bản dùng thử: lịch chỉ lưu trên thiết bị này; người tham gia sẽ không nhận được lời mời.'
+            : 'Lịch chỉ lưu trên thiết bị này; người tham gia sẽ không nhận được lời mời.'}
         </p>
       )}
       <p className="rounded-xl border border-glass/10 bg-[rgb(var(--color-interactive-surface)/.55)] p-3 text-xs leading-relaxed text-text-muted">
-        Nhắc tự động một ngày/một giờ trước cuộc hẹn cần migration và bộ lập lịch Supabase; hiện chưa xác minh có job đang chạy.
+        Nhắc lịch tự động hiện chưa được bật.
         Hạn trả sách là riêng, không tự hoàn tất khoản mượn khi đến lịch hẹn.
       </p>
 

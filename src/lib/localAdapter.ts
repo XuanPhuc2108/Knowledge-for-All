@@ -133,31 +133,31 @@ export const localAdapter = {
   },
 
   async sendPasswordReset(): Promise<void> {
-    throw new Error('Đặt lại mật khẩu qua email cần được cấu hình Supabase Auth.')
+    throw new Error('Tính năng đặt lại mật khẩu hiện chưa khả dụng.')
   },
 
   async completePasswordReset(): Promise<void> {
-    throw new Error('Liên kết đặt lại mật khẩu qua email cần được cấu hình Supabase Auth.')
+    throw new Error('Liên kết đặt lại mật khẩu hiện chưa khả dụng.')
   },
 
   async sendEmailOtp(): Promise<void> {
-    throw new Error('Email OTP cần kết nối Supabase Auth; chế độ lưu trên thiết bị không gửi mã.')
+    throw new Error('Chưa thể gửi mã xác nhận lúc này. Hãy thử lại sau.')
   },
 
   async resendEmailOtp(): Promise<void> {
-    throw new Error('Email OTP cần kết nối Supabase Auth; chế độ lưu trên thiết bị không gửi mã.')
+    throw new Error('Chưa thể gửi mã xác nhận lúc này. Hãy thử lại sau.')
   },
 
   async verifyEmailOtp(): Promise<UserProfile | null> {
-    throw new Error('Email OTP cần kết nối Supabase Auth.')
+    throw new Error('Không thể xác nhận email bằng mã này. Hãy kiểm tra mã rồi thử lại.')
   },
 
   async completeProfile(): Promise<UserProfile> {
-    throw new Error('Tạo hồ sơ cần kết nối Supabase Auth.')
+    throw new Error('Chưa thể tạo hồ sơ lúc này.')
   },
 
   async login(): Promise<UserProfile> {
-    throw new Error('Đăng nhập cần Supabase Auth; chế độ lưu trên thiết bị không xác thực mật khẩu.')
+    throw new Error('Đăng nhập bằng mật khẩu hiện chưa khả dụng.')
   },
 
   async logout(): Promise<void> {
@@ -186,7 +186,7 @@ export const localAdapter = {
   },
 
   async changePassword(): Promise<void> {
-    throw new Error('Đổi mật khẩu cần Supabase Auth; chế độ lưu trên thiết bị không xác thực mật khẩu.')
+    throw new Error('Đổi mật khẩu hiện chưa khả dụng.')
   },
 
   async getPublicBookCount(): Promise<number> {
@@ -416,7 +416,7 @@ export const localAdapter = {
       if (actorId !== current.requesterId || current.status !== 'pending') throw new Error('Không thể hủy đề nghị này.')
       current.status = 'cancelled'
     } else {
-      throw new Error('Xác nhận hoàn tất cần kết nối Supabase.')
+      throw new Error('Tính năng xác nhận hoàn tất hiện chưa khả dụng.')
     }
     writeExchanges(exchanges)
     return current.status
@@ -530,7 +530,7 @@ export const localAdapter = {
   },
 
   async sendChatMessage(): Promise<never> {
-    throw new Error('Tin nhắn giữa các thành viên cần kết nối Supabase.')
+    throw new Error('Tính năng gửi tin nhắn hiện chưa khả dụng.')
   },
 
   subscribeToChatMessages(): () => void {
@@ -550,7 +550,7 @@ export const localAdapter = {
   },
 
   async createExchangeReview(): Promise<void> {
-    throw new Error('Đánh giá sau tương tác cần kết nối Supabase.')
+    throw new Error('Tính năng gửi đánh giá hiện chưa khả dụng.')
   },
 
   async getMyAppRole(userId: string): Promise<'user' | 'admin'> {
@@ -581,7 +581,7 @@ export const localAdapter = {
   },
 
   async setStaffUserRole(): Promise<void> {
-    throw new Error('Quản lý vai trò cần kết nối Supabase.')
+    throw new Error('Tính năng quản lý quyền thành viên hiện chưa khả dụng.')
   },
 
   async getStaffSummary() {
@@ -599,14 +599,14 @@ export const localAdapter = {
   },
 
   async reviewBookGuard(): Promise<void> {
-    throw new Error('Công cụ kiểm duyệt chỉ khả dụng khi đã kết nối Supabase.')
+    throw new Error('Công cụ kiểm duyệt hiện chưa khả dụng.')
   },
 
   async updateModerationReport(): Promise<void> {
-    throw new Error('Công cụ kiểm duyệt chỉ khả dụng khi đã kết nối Supabase.')
+    throw new Error('Công cụ kiểm duyệt hiện chưa khả dụng.')
   },
 
   async moderateDeleteBook(): Promise<void> {
-    throw new Error('Công cụ kiểm duyệt chỉ khả dụng khi đã kết nối Supabase.')
+    throw new Error('Công cụ kiểm duyệt hiện chưa khả dụng.')
   },
 }

@@ -25,7 +25,7 @@ export function isLocalPreviewMode(): boolean {
 
 export const LOCAL_PREVIEW_USER: UserProfile = {
   id: 'booki-local-preview-member',
-  fullName: 'BOOKI Local Preview',
+  fullName: 'Bạn đọc Booki',
   email: 'preview@example.test',
   showContactPhone: false,
   showContactEmail: false,

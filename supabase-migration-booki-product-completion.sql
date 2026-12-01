@@ -156,7 +156,6 @@ create or replace function public.audit_report_status_change()
 returns trigger
 language plpgsql
 security definer
-security definer
 set search_path = pg_catalog, public
 as $$
 begin

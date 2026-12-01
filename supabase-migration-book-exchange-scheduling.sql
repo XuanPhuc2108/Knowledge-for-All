@@ -349,10 +349,10 @@ grant execute on function public.update_book_exchange_request(uuid,text) to auth
 
 create or replace function public.create_book_appointment(
   p_kind text,
-  p_exchange_request_id uuid default null,
-  p_loan_id uuid default null,
+  p_exchange_request_id uuid,
+  p_loan_id uuid,
   p_appointment_at timestamptz,
-  p_end_at timestamptz default null,
+  p_end_at timestamptz,
   p_location text,
   p_notes text default null
 ) returns uuid

@@ -113,6 +113,13 @@ begin
     if v_request.status not in ('searching','has_offer','confirmed') then
       raise exception 'This request cannot be cancelled';
     end if;
+    if exists (
+      select 1 from public.book_loans
+      where request_id = p_request_id
+        and status in ('active','awaiting_return_confirmation')
+    ) then
+      raise exception 'An active loan prevents this request from being cancelled or closed';
+    end if;
     v_next_status := 'cancelled';
     update public.borrowing_requests
     set status=v_next_status, closed_at=now(), updated_at=now()
@@ -124,6 +131,13 @@ begin
   elsif p_action = 'close' then
     if v_request.status not in ('confirmed','fulfilled') then
       raise exception 'Only a confirmed or fulfilled request can be closed';
+    end if;
+    if exists (
+      select 1 from public.book_loans
+      where request_id = p_request_id
+        and status in ('active','awaiting_return_confirmation')
+    ) then
+      raise exception 'An active loan prevents this request from being cancelled or closed';
     end if;
     v_next_status := 'closed';
     update public.borrowing_requests
@@ -153,7 +167,7 @@ begin
     p_request_id,v_actor,p_action,v_request.status,v_next_status,
     jsonb_build_object('action',p_action)
   );
-end if;
+end;
 $$;
 revoke all on function public.update_borrowing_request(uuid,text,text,text,text,text,date,integer,date,text,text) from public, anon;
 grant execute on function public.update_borrowing_request(uuid,text,text,text,text,text,date,integer,date,text,text) to authenticated;

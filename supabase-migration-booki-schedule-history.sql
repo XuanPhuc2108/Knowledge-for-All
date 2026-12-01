@@ -119,6 +119,13 @@ begin
     if v_request.status <> 'accepted' then
       raise exception 'Exchange must be accepted before scheduling';
     end if;
+    if exists (
+      select 1 from public.book_appointments
+      where exchange_request_id = p_exchange_request_id
+        and status in ('proposed','confirmed','reschedule_requested')
+    ) then
+      raise exception 'An active appointment already exists';
+    end if;
 
     insert into public.book_appointments(
       kind,exchange_request_id,proposer_id,participant_a,participant_b,
@@ -142,6 +149,13 @@ begin
     end if;
     if v_loan.status in ('completed','cancelled') then
       raise exception 'Loan is not active';
+    end if;
+    if exists (
+      select 1 from public.book_appointments
+      where loan_id = p_loan_id
+        and status in ('proposed','confirmed','reschedule_requested')
+    ) then
+      raise exception 'An active appointment already exists';
     end if;
 
     insert into public.book_appointments(
@@ -220,6 +234,16 @@ begin
   if v_current.status <> 'confirmed' then
     raise exception 'Only a confirmed appointment can be rescheduled';
   end if;
+  if exists (
+    select 1 from public.book_appointments
+    where reschedule_of = v_current.id
+      and status in ('proposed','confirmed','reschedule_requested')
+  ) then
+    raise exception 'A reschedule proposal is already awaiting a response';
+  end if;
+  if char_length(coalesce(p_notes,'')) > 1000 then
+    raise exception 'Appointment notes are too long';
+  end if;
 
   insert into public.book_appointments(
     kind,exchange_request_id,loan_id,reschedule_of,proposer_id,participant_a,participant_b,
@@ -265,6 +289,8 @@ declare
   v_actor uuid := auth.uid();
   v_appointment public.book_appointments%rowtype;
   v_previous public.book_appointments%rowtype;
+  v_request public.exchange_requests%rowtype;
+  v_loan public.book_loans%rowtype;
   v_recipient uuid;
 begin
   if v_actor is null then raise exception 'Authentication required'; end if;
@@ -283,6 +309,38 @@ begin
     end if;
     if v_actor = v_appointment.proposer_id then
       raise exception 'The other participant must confirm the appointment';
+    end if;
+    if v_appointment.kind = 'exchange' then
+      select * into v_request
+      from public.exchange_requests
+      where id = v_appointment.exchange_request_id
+      for update;
+      if v_request.id is null or v_request.status <> 'accepted' then
+        raise exception 'Exchange is no longer awaiting handover';
+      end if;
+    else
+      select * into v_loan
+      from public.book_loans
+      where id = v_appointment.loan_id
+      for update;
+      if v_loan.id is null or v_loan.status in ('completed','cancelled') then
+        raise exception 'Loan is no longer active';
+      end if;
+    end if;
+    if exists (
+      select 1 from public.book_appointments a
+      where a.id <> v_appointment.id
+        and (v_appointment.reschedule_of is null or a.id <> v_appointment.reschedule_of)
+        and a.status in ('proposed','confirmed','reschedule_requested')
+        and (
+          (v_appointment.kind = 'exchange'
+            and a.exchange_request_id = v_appointment.exchange_request_id)
+          or
+          (v_appointment.kind = 'return'
+            and a.loan_id = v_appointment.loan_id)
+        )
+    ) then
+      raise exception 'Another active appointment already exists';
     end if;
     if v_appointment.reschedule_of is not null then
       select * into v_previous
@@ -324,6 +382,24 @@ begin
     raise exception 'Use propose_book_appointment_reschedule with the new time';
   else
     raise exception 'Invalid appointment action';
+  end if;
+
+  if v_appointment.kind = 'exchange' and p_action in ('reject','cancel') then
+    update public.exchange_requests x
+    set schedule_status = case
+      when exists (
+        select 1 from public.book_appointments a
+        where a.exchange_request_id = v_appointment.exchange_request_id
+          and a.status = 'confirmed'
+      ) then 'schedule_confirmed'
+      when exists (
+        select 1 from public.book_appointments a
+        where a.exchange_request_id = v_appointment.exchange_request_id
+          and a.status in ('proposed','reschedule_requested')
+      ) then 'schedule_proposed'
+      else 'waiting_schedule'
+    end
+    where x.id = v_appointment.exchange_request_id;
   end if;
 
   v_recipient := case when v_actor = v_appointment.participant_a

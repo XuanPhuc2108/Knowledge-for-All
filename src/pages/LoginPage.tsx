@@ -229,7 +229,7 @@ export function LoginPage() {
     event.preventDefault()
     if (actionInFlight.current) return
     if (!isValidEmailOtp(otp)) {
-      setErrors({ otp: 'Mã OTP gồm 6 chữ số nha.' })
+      setErrors({ otp: 'Mã xác nhận gồm 6 chữ số nha.' })
       return
     }
     actionInFlight.current = true
@@ -245,7 +245,7 @@ export function LoginPage() {
       }
     } catch (cause) {
       console.error('Unable to verify the passwordless OTP', cause)
-      setErrors({ otp: authError(cause, 'Mã OTP chưa đúng hoặc đã hết hạn. Hãy kiểm tra rồi thử lại nha.') })
+      setErrors({ otp: authError(cause, 'Mã xác nhận chưa đúng hoặc đã hết hạn. Hãy kiểm tra rồi thử lại nha.') })
     } finally {
       actionInFlight.current = false
       setBusy(false)

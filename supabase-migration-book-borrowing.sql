@@ -262,8 +262,15 @@ begin
   select * into v_loan from public.book_loans where id=p_loan_id for update;
   if v_loan.id is null then raise exception 'Loan not found'; end if;
   if v_loan.borrower_id<>v_actor then raise exception 'Only the borrower can request an extension'; end if;
-  if v_loan.status not in ('active','awaiting_return_confirmation') then raise exception 'Loan is not active'; end if;
-  if p_requested_date<=v_loan.expected_return_date then raise exception 'Requested date must extend the deadline'; end if;
+  if v_loan.status <> 'active' then raise exception 'Loan is not active'; end if;
+  if p_requested_date is null
+     or p_requested_date <= (now() at time zone 'Asia/Ho_Chi_Minh')::date then
+    raise exception 'Requested date must be in the future';
+  end if;
+  if p_requested_date <= v_loan.expected_return_date then
+    raise exception 'Requested date must extend the deadline';
+  end if;
+  if char_length(coalesce(p_reason,'')) > 500 then raise exception 'Extension reason is too long'; end if;
   if exists(select 1 from public.loan_extensions where loan_id=p_loan_id and status='pending') then
     raise exception 'A pending extension already exists';
   end if;
@@ -282,11 +289,15 @@ returns void language plpgsql security definer set search_path=pg_catalog,public
 declare v_actor uuid:=auth.uid(); v_extension public.loan_extensions%rowtype; v_loan public.book_loans%rowtype;
 begin
   if v_actor is null then raise exception 'Authentication required'; end if;
-  select * into v_extension from public.loan_extensions where id=p_extension_id for update;
+  select * into v_extension from public.loan_extensions where id=p_extension_id;
   if v_extension.id is null then raise exception 'Extension not found'; end if;
   select * into v_loan from public.book_loans where id=v_extension.loan_id for update;
+  if v_loan.id is null then raise exception 'Loan not found'; end if;
+  select * into v_extension from public.loan_extensions where id=p_extension_id for update;
+  if v_extension.id is null then raise exception 'Extension not found'; end if;
   if v_loan.lender_id<>v_actor then raise exception 'Only the lender can respond'; end if;
   if v_extension.status<> 'pending' then raise exception 'Extension already resolved'; end if;
+  if v_loan.status <> 'active' then raise exception 'Loan is no longer active'; end if;
   if p_accept then
     update public.book_loans set expected_return_date=v_extension.requested_return_date,updated_at=now()
       where id=v_loan.id;
@@ -306,12 +317,19 @@ create or replace function public.mark_loan_returned(p_loan_id uuid)
 returns void language plpgsql security definer set search_path=pg_catalog,public as $$
 declare v_actor uuid:=auth.uid(); v_loan public.book_loans%rowtype;
 begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
   select * into v_loan from public.book_loans where id=p_loan_id for update;
   if v_loan.id is null then raise exception 'Loan not found'; end if;
   if v_loan.borrower_id<>v_actor then raise exception 'Only the borrower can mark return'; end if;
   if v_loan.status<> 'active' then raise exception 'Loan cannot be marked returned'; end if;
-  update public.book_loans set status='awaiting_return_confirmation',actual_return_date=current_date,updated_at=now()
-    where id=p_loan_id;
+  update public.loan_extensions
+  set status='cancelled',responded_at=now()
+  where loan_id=p_loan_id and status='pending';
+  update public.book_loans
+  set status='awaiting_return_confirmation',
+      actual_return_date=(now() at time zone 'Asia/Ho_Chi_Minh')::date,
+      updated_at=now()
+  where id=p_loan_id;
   insert into public.in_app_notifications(user_id,type,title,body,link)
   values(v_loan.lender_id,'return_confirmation','Sách đã được đánh dấu đã trả',
          'Người mượn đã đánh dấu trả sách. Hãy xác nhận đã nhận lại sách.', '/app/borrowing');
@@ -323,6 +341,7 @@ create or replace function public.confirm_loan_return(p_loan_id uuid)
 returns void language plpgsql security definer set search_path=pg_catalog,public as $$
 declare v_actor uuid:=auth.uid(); v_loan public.book_loans%rowtype;
 begin
+  if v_actor is null then raise exception 'Authentication required'; end if;
   select * into v_loan from public.book_loans where id=p_loan_id for update;
   if v_loan.id is null then raise exception 'Loan not found'; end if;
   if v_loan.lender_id<>v_actor then raise exception 'Only the lender can confirm receipt'; end if;

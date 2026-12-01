@@ -183,7 +183,7 @@ export function RequestsPage() {
 
       {getAdapterMode() === 'local' && (
         <p className="rounded-xl border border-accent-yellow/20 bg-accent-yellow/[0.06] p-3 text-sm text-text-muted">
-          Đang ở chế độ lưu trên thiết bị. Lời đề nghị chỉ có trên trình duyệt này; nhắn tin và đánh giá cộng đồng cần kết nối Supabase.
+          Bạn đang dùng bản thử nghiệm. Lời đề nghị chỉ lưu trên thiết bị này; hiện chưa thể nhắn tin hoặc gửi đánh giá.
         </p>
       )}
 

@@ -214,7 +214,7 @@ export function ModerationPage() {
   const visibleMembers = filteredMembers.slice((memberPage - 1) * 25, memberPage * 25)
 
   if (roleError) {
-    return <EmptyState title="Chưa thể xác định quyền truy cập" description="Khu vực này cần cấu hình vai trò trong Supabase trước khi sử dụng." />
+    return <EmptyState title="Chưa thể xác định quyền truy cập" description="Hãy liên hệ người quản lý Booki để được hỗ trợ." />
   }
   if (role === null) {
     return <div className="py-16 text-center text-sm text-text-muted" role="status">Đang xác định quyền truy cập...</div>
