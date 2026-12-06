@@ -53,7 +53,7 @@ function authError(cause: unknown, fallback: string): string {
   return userFacingError(cause, fallback)
 }
 
-export function LoginPage() {
+export function LoginPage({ mode = 'login' }: { mode?: 'login' | 'register' } = {}) {
   const { user, loading: authLoading, login, sendEmailOtp, resendEmailOtp, verifyEmailOtp, completeProfile, sendPasswordReset, logout } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
@@ -337,8 +337,9 @@ export function LoginPage() {
           ? handlePasswordLogin
           : handlePasswordReset
 
+  const isRegisterMode = mode === 'register'
   const title = step === 'methods'
-    ? 'Chào mừng bạn đến với Booki'
+    ? (isRegisterMode ? 'Tạo tài khoản Booki' : 'Chào mừng bạn đến với Booki')
     : step === 'email'
       ? 'Địa chỉ email'
       : step === 'email-code'
@@ -350,7 +351,9 @@ export function LoginPage() {
             : 'Lấy lại mật khẩu'
 
   const subtitle = step === 'methods'
-    ? 'Tìm sách hay, chia sẻ cùng mọi người.'
+    ? (isRegisterMode
+      ? 'Đăng ký nhanh để chia sẻ, mượn và trao đổi sách quanh bạn.'
+      : 'Tìm sách hay, chia sẻ cùng mọi người.')
     : step === 'email'
       ? 'Dùng email để nhận mã xác nhận, không cần tạo mật khẩu.'
       : step === 'email-code'

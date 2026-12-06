@@ -57,7 +57,8 @@ function parseExchangeType(value: string | null): ExchangeType | 'all' {
 }
 
 function parseCategory(value: string | null): string {
-  return value && (BOOK_CATEGORIES as readonly string[]).includes(value) ? value : 'all'
+  const trimmed = value?.trim()
+  return trimmed && trimmed !== 'all' ? trimmed : 'all'
 }
 
 function parseBookStatus(value: string | null): BookStatus | 'all' {
@@ -169,8 +170,11 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
       .finally(() => {
         if (requestId === publicBookCountRequestId.current) setPublicBookCountLoading(false)
       })
+    let lastFocusRefreshAt = 0
     const refreshOnFocus = () => {
-      setPublicBookCountLoading(true)
+      const now = Date.now()
+      if (now - lastFocusRefreshAt < 30_000) return
+      lastFocusRefreshAt = now
       void refreshPublicBookCount()
     }
     window.addEventListener('focus', refreshOnFocus)
@@ -392,7 +396,7 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
             ref={searchInputRef}
             type="search"
             aria-label="Tìm theo tên sách, tác giả, thể loại hoặc mô tả"
-            placeholder="Tên sách, tác giả, thể loại... (nhấn / để tìm)"
+            placeholder="Tìm tên sách, tác giả, thể loại..."
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             className="field-control py-3 pl-10 pr-4 text-sm"
@@ -401,6 +405,7 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
         <CategoryFilterDropdown
           value={categoryFilter}
           onChange={setCategoryFilter}
+          extraCategories={books.map((book) => book.category)}
         />
         <BookiSelect
           ariaLabel="Lọc theo tình trạng"
@@ -603,9 +608,11 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
 function CategoryFilterDropdown({
   value,
   onChange,
+  extraCategories = [],
 }: {
   value: string
   onChange: (value: string) => void
+  extraCategories?: string[]
 }) {
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -619,9 +626,21 @@ function CategoryFilterDropdown({
     maxHeight: number
   } | null>(null)
   const [activeIndex, setActiveIndex] = useState(0)
+  const seenCategories = new Set(BOOK_CATEGORIES.map((category) => category.toLocaleLowerCase('vi')))
+  const dynamicCategories = extraCategories
+    .map((category) => category.trim())
+    .filter((category) => {
+      if (!category) return false
+      const normalized = category.toLocaleLowerCase('vi')
+      if (seenCategories.has(normalized)) return false
+      seenCategories.add(normalized)
+      return true
+    })
+    .sort((a, b) => a.localeCompare(b, 'vi'))
   const options = [
     { label: 'Mọi thể loại', value: 'all' },
     ...BOOK_CATEGORIES.map((category) => ({ label: category, value: category })),
+    ...dynamicCategories.map((category) => ({ label: category, value: category })),
   ]
   const selectedIndex = options.findIndex((option) => option.value === value)
 

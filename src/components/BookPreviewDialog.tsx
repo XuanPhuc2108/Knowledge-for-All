@@ -66,7 +66,7 @@ export function BookPreviewDialog({
     <AnimatePresence>
       {book && (
         <motion.div
-          className="fixed inset-0 z-[110] flex items-end justify-center bg-dark/75 p-0 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-[110] flex items-end justify-center bg-black/60 p-0 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm sm:items-center sm:p-4"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -79,7 +79,7 @@ export function BookPreviewDialog({
             role="dialog"
             aria-modal="true"
             aria-labelledby="book-preview-title"
-            className="glass-card max-h-[calc(100dvh-env(safe-area-inset-top))] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl border border-glass/15 bg-[rgb(var(--color-dark-secondary)/.98)] p-4 shadow-[0_28px_90px_rgb(0_0_0_/_0.4)] sm:rounded-3xl sm:p-6"
+            className="max-h-[calc(100dvh-env(safe-area-inset-top))] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl border border-glass/15 bg-[rgb(var(--color-dark-secondary))] p-4 shadow-[0_28px_90px_rgb(0_0_0_/_0.4)] sm:rounded-3xl sm:p-6"
             initial={{ opacity: 0, y: 28, scale: 0.99 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 18, scale: 0.99 }}

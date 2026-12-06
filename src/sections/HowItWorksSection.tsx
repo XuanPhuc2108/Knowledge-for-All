@@ -54,7 +54,7 @@ export function HowItWorksSection() {
             <FadeIn key={step.num} delay={i * 0.1}>
               <article className={`step-card h-full rounded-[1.5rem] border p-5 text-text-primary shadow-[0_12px_32px_rgb(0_0_0_/_0.1)] transition-transform duration-200 hover:-translate-y-1 sm:p-7 ${step.tone}`}>
                 <div className="flex items-start gap-6">
-                  <span className="text-4xl font-black tracking-[-0.08em] text-accent-yellow/50 md:text-6xl">{step.num}</span>
+                  <span className="text-4xl font-black tracking-[-0.08em] text-accent-yellow/80 md:text-6xl">{step.num}</span>
                   <div>
                     <div className="mb-3 flex items-center gap-3">
                       <Icon className="h-6 w-6" />

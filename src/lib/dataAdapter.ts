@@ -55,8 +55,30 @@ const inFlightPublicBookLists = new Map<string, Promise<Book[]>>()
 const inFlightPublicBookDetails = new Map<string, Promise<Book | null>>()
 const inFlightBookImages = new Map<string, Promise<string[]>>()
 const cachedBookImages = new Map<string, { imageUrls: string[]; cachedAt: number }>()
+const inFlightPublicBookCount = new Map<string, Promise<number>>()
 const BOOK_IMAGE_CACHE_MAX_ENTRIES = 24
-let publicOwnerProjectionAvailable = true
+
+function readSessionAvailability(key: string): boolean {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(key) !== '0' : true
+  } catch {
+    return true
+  }
+}
+
+function writeSessionAvailability(key: string, available: boolean) {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(key, available ? '1' : '0')
+    }
+  } catch {
+    // Ignore storage access errors in private browsing or Node tests.
+  }
+}
+
+let publicOwnerProjectionAvailable = readSessionAvailability('booki:avail:public_owner_projection')
+let searchPublicBooksRpcAvailable = readSessionAvailability('booki:avail:search_public_books')
+let memberFeedbackViewsAvailable = readSessionAvailability('booki:avail:member_feedback_views')
 
 export type BookCreateProgress = 'uploading-cover' | 'saving-record'
 
@@ -328,8 +350,19 @@ function missingPublicOwnerProjection(error: { code?: string; message: string } 
 function disableMissingPublicOwnerProjection() {
   if (!publicOwnerProjectionAvailable) return
   publicOwnerProjectionAvailable = false
+  writeSessionAvailability('booki:avail:public_owner_projection', false)
   console.warn(
     'Booki is using the legacy public-book profile lookup. Apply supabase-migration-booki-public-profile-join.sql to combine these requests.',
+  )
+}
+
+function isMissingSchemaObject(error: { code?: string; message: string } | null): boolean {
+  if (!error) return false
+  return (
+    error.code === 'PGRST202' ||
+    error.code === 'PGRST205' ||
+    error.code === '42P01' ||
+    /schema cache|does not exist|could not find the/i.test(error.message)
   )
 }
 
@@ -628,10 +661,12 @@ const supabaseAdapter: DataAdapter = {
     if (error) throw new Error(error.message)
   },
 
-  async getPublicBookCount() {
-    const supabase = getAnonymousSupabaseClient()
-    if (!supabase) throw new Error('Tính năng này hiện chưa sẵn sàng.')
-    return fetchPublicBookCount(supabase)
+  getPublicBookCount() {
+    return shareInFlightRequest(inFlightPublicBookCount, 'count', async () => {
+      const supabase = getAnonymousSupabaseClient()
+      if (!supabase) throw new Error('Tính năng này hiện chưa sẵn sàng.')
+      return fetchPublicBookCount(supabase)
+    })
   },
 
   getBooks(limit, offset = 0, filters) {
@@ -643,7 +678,7 @@ const supabaseAdapter: DataAdapter = {
     }
     return shareInFlightRequest(inFlightPublicBookLists, JSON.stringify(['page', limit ?? null, offset, normalizedFilters]), async () => {
       const supabase = getSupabaseClient()!
-      if (normalizedFilters.search || normalizedFilters.category || normalizedFilters.status || normalizedFilters.exchangeType) {
+      if (searchPublicBooksRpcAvailable && (normalizedFilters.search || normalizedFilters.category || normalizedFilters.status || normalizedFilters.exchangeType)) {
         const searchRpc = await supabase.rpc('search_public_books', {
           p_search: normalizedFilters.search ?? null,
           p_category: normalizedFilters.category ?? null,
@@ -655,7 +690,12 @@ const supabaseAdapter: DataAdapter = {
         if (!searchRpc.error) {
           return mapBooksWithPublicProfiles(supabase, recordRows(searchRpc.data))
         }
-        if (searchRpc.error.code !== 'PGRST202') throw new Error(searchRpc.error.message)
+        if (searchRpc.error.code === 'PGRST202') {
+          searchPublicBooksRpcAvailable = false
+          writeSessionAvailability('booki:avail:search_public_books', false)
+        } else {
+          throw new Error(searchRpc.error.message)
+        }
       }
       const loadPage = (columns: string) => {
         let query = supabase
@@ -1543,6 +1583,7 @@ const supabaseAdapter: DataAdapter = {
   },
 
   async getMemberReviews(memberId, limit = 5) {
+    if (!memberFeedbackViewsAvailable) return []
     const supabase = getSupabaseClient()!
     const { data, error } = await supabase
       .from('public_member_reviews')
@@ -1550,7 +1591,14 @@ const supabaseAdapter: DataAdapter = {
       .eq('reviewee_id', memberId)
       .order('created_at', { ascending: false })
       .limit(limit)
-    if (error) throw new Error(error.message)
+    if (error) {
+      if (isMissingSchemaObject(error)) {
+        memberFeedbackViewsAvailable = false
+        writeSessionAvailability('booki:avail:member_feedback_views', false)
+        return []
+      }
+      throw new Error(error.message)
+    }
     return (data ?? []).map((review) => ({
       id: review.id,
       reviewerName: review.reviewer_name,
@@ -1564,13 +1612,23 @@ const supabaseAdapter: DataAdapter = {
   },
 
   async getMemberTrust(memberId) {
+    if (!memberFeedbackViewsAvailable) {
+      return { completedInteractions: 0, reviewCount: 0, averageRating: undefined }
+    }
     const supabase = getSupabaseClient()!
     const { data, error } = await supabase
       .from('public_member_trust')
       .select('completed_interactions, review_count, average_rating')
       .eq('member_id', memberId)
       .maybeSingle()
-    if (error) throw new Error(error.message)
+    if (error) {
+      if (isMissingSchemaObject(error)) {
+        memberFeedbackViewsAvailable = false
+        writeSessionAvailability('booki:avail:member_feedback_views', false)
+        return { completedInteractions: 0, reviewCount: 0, averageRating: undefined }
+      }
+      throw new Error(error.message)
+    }
     return {
       completedInteractions: data?.completed_interactions ?? 0,
       reviewCount: data?.review_count ?? 0,

@@ -55,7 +55,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               exit={{ opacity: 0, y: 10, scale: 0.95 }}
               className={clsx(
                 'pointer-events-auto rounded-2xl px-5 py-3 text-sm font-medium shadow-xl backdrop-blur-md',
-                toast.type === 'success' && 'bg-accent-teal/90 text-dark',
+                toast.type === 'success' && 'bg-accent-teal text-[#0E1512] font-semibold',
                 toast.type === 'error' && 'bg-accent-rose/90 text-white',
                 toast.type === 'info' && 'glass-card text-text-primary',
               )}

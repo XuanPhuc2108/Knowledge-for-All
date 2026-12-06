@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useRef } from 'react'
 import { AnimatePresence } from 'framer-motion'
-import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { Route, Routes, useLocation } from 'react-router-dom'
 import { AppLayout } from '../components/AppLayout'
 import { AuthGuard } from '../components/AuthGuard'
 import { Navbar } from '../components/Navbar'
 import { PageTransition } from '../components/PageTransition'
+import { APP_NAME } from '../lib/constants'
 
 function InitialRouteReady({ onReady }: { onReady: () => void }) {
   const signaled = useRef(false)
@@ -35,6 +36,36 @@ const RequestsPage = lazy(() => import('../pages/RequestsPage').then((m) => ({ d
 const BorrowingPage = lazy(() => import('../pages/BorrowingPage').then((m) => ({ default: m.BorrowingPage })))
 const ChatPage = lazy(() => import('../pages/ChatPage').then((m) => ({ default: m.ChatPage })))
 const SchedulePage = lazy(() => import('../pages/SchedulePage').then((m) => ({ default: m.SchedulePage })))
+const NotFoundPage = lazy(() => import('../pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })))
+
+const ROUTE_TITLES: Record<string, string> = {
+  '/': `${APP_NAME} — Sách hay, share liền tay`,
+  '/explore': `Khám phá sách | ${APP_NAME}`,
+  '/login': `Đăng nhập | ${APP_NAME}`,
+  '/register': `Đăng ký | ${APP_NAME}`,
+  '/reset-password': `Lấy lại mật khẩu | ${APP_NAME}`,
+  '/app': `Tủ sách cộng đồng | ${APP_NAME}`,
+  '/app/add-book': `Đăng sách mới | ${APP_NAME}`,
+  '/app/nearby': `Sách gần bạn | ${APP_NAME}`,
+  '/app/my-books': `Sách của tôi | ${APP_NAME}`,
+  '/app/profile': `Hồ sơ | ${APP_NAME}`,
+  '/app/settings': `Cài đặt | ${APP_NAME}`,
+  '/app/requests': `Yêu cầu trao đổi | ${APP_NAME}`,
+  '/app/borrowing': `Quản lý mượn trả | ${APP_NAME}`,
+  '/app/schedule': `Lịch hẹn trao sách | ${APP_NAME}`,
+}
+
+function RouteDocumentTitle() {
+  const { pathname } = useLocation()
+
+  useEffect(() => {
+    const normalized = pathname.replace(/\/+$/, '') || '/'
+    if (/^\/(?:app\/)?books\/[^/]+$/.test(normalized)) return
+    document.title = ROUTE_TITLES[normalized] ?? `${APP_NAME} — Sách hay, share liền tay`
+  }, [pathname])
+
+  return null
+}
 
 function Loading() {
   return (
@@ -50,6 +81,7 @@ export function AppRoutes({ onInitialRouteReady }: { onInitialRouteReady: () => 
   return (
     <Suspense fallback={<Loading />}>
       <InitialRouteReady onReady={onInitialRouteReady} />
+      <RouteDocumentTitle />
       <AnimatePresence mode="wait">
         <Routes location={location} key={location.pathname}>
           <Route
@@ -223,7 +255,14 @@ export function AppRoutes({ onInitialRouteReady }: { onInitialRouteReady: () => 
               }
             />
           </Route>
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route
+            path="*"
+            element={
+              <PageTransition>
+                <NotFoundPage />
+              </PageTransition>
+            }
+          />
         </Routes>
       </AnimatePresence>
     </Suspense>

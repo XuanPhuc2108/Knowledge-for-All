@@ -51,7 +51,7 @@ export function FadeIn<T extends ElementType = 'div'>({
       className={className}
       initial={{ opacity: 0, x, y }}
       whileInView={{ opacity: 1, x: 0, y: 0 }}
-      viewport={{ once, margin: '-50px' }}
+      viewport={{ once, amount: 'some' }}
       transition={{ duration, delay, ease: [0.25, 0.1, 0.25, 1] }}
       {...rest}
     >

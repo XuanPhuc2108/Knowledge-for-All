@@ -16,8 +16,11 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAppSettings } from '../hooks/useAppSettings'
 import { useAuth } from '../hooks/useAuthState'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import type { AppTheme } from '../hooks/appSettingsTypes'
+import { getAdapter } from '../lib/dataAdapter'
 import { normalizeBookSearch } from '../lib/search'
+import type { Book } from '../types/book'
 
 interface RecentBook {
   id: string
@@ -66,6 +69,8 @@ export function CommandPalette() {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const [recentBooks] = useState(readRecentBooks)
+  const [liveSearch, setLiveSearch] = useState<{ query: string; books: Book[] }>({ query: '', books: [] })
+  const debouncedQuery = useDebouncedValue(query.trim(), 220)
   const inputRef = useRef<HTMLInputElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
@@ -104,6 +109,24 @@ export function CommandPalette() {
     }
     inputRef.current?.focus()
   }, [open])
+
+  useEffect(() => {
+    if (!open || debouncedQuery.length < 2) return
+    let cancelled = false
+    void getAdapter().getBooks(5, 0, { search: debouncedQuery })
+      .then((results) => {
+        if (!cancelled) setLiveSearch({ query: debouncedQuery, books: results })
+      })
+      .catch(() => {
+        if (!cancelled) setLiveSearch({ query: debouncedQuery, books: [] })
+      })
+    return () => { cancelled = true }
+  }, [debouncedQuery, open])
+
+  const liveBooks = useMemo(
+    () => (open && debouncedQuery.length >= 2 && liveSearch.query === debouncedQuery ? liveSearch.books : []),
+    [debouncedQuery, liveSearch, open],
+  )
 
   const actions = useMemo<PaletteAction[]>(() => {
     const targetBase = user ? '/app' : '/explore'
@@ -195,6 +218,15 @@ export function CommandPalette() {
       )
     }
     if (query.trim()) {
+      for (const book of liveBooks) {
+        list.unshift({
+          label: book.title,
+          keywords: `${book.author} ${book.category} ${query}`,
+          group: 'Sách khớp',
+          icon: BookOpen,
+          run: () => navigate(`${user ? '/app' : ''}/books/${encodeURIComponent(book.id)}`, { state: { book } }),
+        })
+      }
       list.unshift({
         label: `Tìm sách “${query.trim()}”`,
         keywords: query,
@@ -204,7 +236,7 @@ export function CommandPalette() {
       })
     }
     return list
-  }, [navigate, query, recentBooks, setSettings, settings.theme, user])
+  }, [liveBooks, navigate, query, recentBooks, setSettings, settings.theme, user])
 
   const normalizedQuery = normalizeBookSearch(query)
   const filteredActions = useMemo(() => actions.filter((action) => (

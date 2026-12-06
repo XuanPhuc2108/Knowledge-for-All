@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { BrowserRouter } from 'react-router-dom'
+import { BrowserRouter, useLocation } from 'react-router-dom'
 import { SiteLoadingScreen } from './components/SiteLoadingScreen'
 import { AuthProvider } from './hooks/useAuth'
 import { useAuth as useAuthState } from './hooks/useAuthState'
@@ -14,9 +14,11 @@ import { AudioFeedback } from './components/AudioFeedback'
 function ApplicationContent() {
   const { loading: authLoading } = useAuthState()
   const { initialized: settingsInitialized } = useAppSettings()
+  const location = useLocation()
   const [initialRouteReady, setInitialRouteReady] = useState(false)
   const markInitialRouteReady = useCallback(() => setInitialRouteReady(true), [])
-  const ready = !authLoading && settingsInitialized && initialRouteReady
+  const isProtectedAppRoute = location.pathname === '/app' || location.pathname.startsWith('/app/')
+  const ready = settingsInitialized && initialRouteReady && (!isProtectedAppRoute || !authLoading)
 
   return (
     <>

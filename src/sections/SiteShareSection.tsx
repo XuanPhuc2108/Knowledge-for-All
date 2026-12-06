@@ -89,7 +89,7 @@ export function SiteShareSection() {
           <p className="mt-3 max-w-xl text-sm leading-relaxed text-text-muted">
             Mã QR của web
           </p>
-          <a href={SITE_URL} className="mt-4 inline-block break-all text-sm font-medium text-accent-yellow hover:underline">
+          <a href={SITE_URL} className="mt-4 inline-block max-w-full break-words rounded-lg bg-[rgb(var(--color-interactive-surface)/.6)] px-3 py-1.5 text-xs font-medium text-accent-yellow hover:underline sm:text-sm">
             {SITE_URL}
           </a>
           <div className="mt-5 flex flex-wrap gap-3">

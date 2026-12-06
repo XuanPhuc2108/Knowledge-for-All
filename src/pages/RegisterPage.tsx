@@ -1,5 +1,5 @@
 import { LoginPage } from './LoginPage'
 
 export function RegisterPage() {
-  return <LoginPage />
+  return <LoginPage mode="register" />
 }

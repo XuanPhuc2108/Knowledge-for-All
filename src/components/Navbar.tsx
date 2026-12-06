@@ -58,7 +58,7 @@ export function Navbar({ variant = 'landing' }: { variant?: 'landing' | 'app' })
         )}
       >
         <nav className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8 lg:px-16">
-          <Link to="/" className="flex items-center gap-2.5 font-bold text-text-primary">
+          <Link to="/" aria-label="Trang chủ Booki" className="flex items-center gap-2.5 font-bold text-text-primary">
             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-accent-yellow/20 bg-accent-yellow/10">
               <BookOpen className="h-5 w-5 text-accent-yellow" />
             </span>
@@ -187,12 +187,10 @@ export function Navbar({ variant = 'landing' }: { variant?: 'landing' | 'app' })
               </>
             ) : (
               <>
-                <Link to="/login">
-                  <Button variant="ghost" size="sm" className="whitespace-nowrap">
-                    <LogIn className="h-4 w-4" />
-                    Đăng nhập
-                  </Button>
-                </Link>
+                <Button variant="ghost" size="sm" className="whitespace-nowrap" onClick={() => navigate('/login')}>
+                  <LogIn className="h-4 w-4" />
+                  Đăng nhập
+                </Button>
                 <GradientButton onClick={() => navigate('/register')} icon={<UserPlus className="h-4 w-4" />}>
                   Đăng ký
                 </GradientButton>

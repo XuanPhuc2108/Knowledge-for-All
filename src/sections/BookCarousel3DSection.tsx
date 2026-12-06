@@ -22,7 +22,7 @@ export function BookCarousel3DSection({ books, loading, error, refetch }: BookCa
 
   return (
     <section id="community-books" className="community-books-section mx-auto max-w-7xl px-5 py-16 sm:px-8 md:py-24 lg:px-16">
-      <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-yellow">MỚI LÊN KỆ NÈ</p>
           <h2 className="mt-2 text-3xl font-black tracking-tight text-text-primary sm:text-4xl">Có gì hay để đọc?</h2>
@@ -33,7 +33,7 @@ export function BookCarousel3DSection({ books, loading, error, refetch }: BookCa
         <Link to="/explore" className="inline-flex min-h-10 items-center rounded-xl border border-accent-yellow/25 bg-accent-yellow/[0.07] px-4 py-2 text-sm font-semibold text-accent-yellow transition-colors hover:bg-accent-yellow/[0.13]">
           Xem hết sách
         </Link>
-      </header>
+      </div>
 
       {loading ? (
         <div className="grid grid-cols-1 gap-4 min-[420px]:grid-cols-2 lg:grid-cols-3 lg:gap-5" role="status" aria-label="Đang tải sách">
