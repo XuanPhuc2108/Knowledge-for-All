@@ -22,6 +22,10 @@ const borrowingLifecycleSql = readFileSync(
   new URL('../supabase-migration-book-borrowing.sql', import.meta.url),
   'utf8',
 )
+const detailRequestFixSql = readFileSync(
+  new URL('../supabase-migration-booki-detail-borrowing-workflow.sql', import.meta.url),
+  'utf8',
+)
 
 test('borrowing and exchange migrations keep valid function boundaries and signatures', () => {
   const requestFunction = borrowingCompletionSql.match(
@@ -62,6 +66,45 @@ test('borrowing book links keep offer and acceptance work transactional and part
   assert.match(borrowingLinksSql, /revoke all on function public\.accept_borrowing_offer\(uuid\) from public, anon/)
   assert.match(borrowingLinksSql, /grant execute on function public\.accept_borrowing_offer\(uuid\) to authenticated/)
   assert.match(borrowingLinksSql, /commit;\s*$/)
+})
+
+test('book detail requests only create exchange revisions for exchange listings', () => {
+  assert.match(detailRequestFixSql, /create or replace function public\.create_book_exchange_request\([\s\S]*?p_offered_book_id uuid default null/i)
+  assert.match(detailRequestFixSql, /if v_requested\.exchange_type = 'exchange' then[\s\S]*?insert into public\.exchange_offer_revisions/i)
+  assert.match(detailRequestFixSql, /elsif p_offered_book_id is not null then[\s\S]*?only allowed for exchange listings/i)
+  assert.match(detailRequestFixSql, /grant execute on function public\.create_book_exchange_request\(uuid,text,uuid\) to authenticated/i)
+})
+
+test('book detail borrowing requests enter the loan workflow and bind offers to the selected book', () => {
+  assert.match(detailRequestFixSql, /add column if not exists target_book_id uuid references public\.books\(id\)/i)
+  assert.match(detailRequestFixSql, /create unique index if not exists borrowing_requests_one_active_per_target_book/i)
+  assert.match(detailRequestFixSql, /create or replace function public\.create_book_borrowing_request\(\s*p_book_id uuid,\s*p_message text\s*\)/i)
+  assert.match(detailRequestFixSql, /auth\.uid\(\)[\s\S]*exchange_type in \('share','borrow'\)[\s\S]*for update/i)
+  assert.match(detailRequestFixSql, /if v_request_id is not null then return v_request_id/i)
+  assert.match(detailRequestFixSql, /'book_borrow_request'/)
+  assert.match(detailRequestFixSql, /v_request\.target_book_id is not null and v_request\.target_book_id <> p_book_id/)
+  assert.match(detailRequestFixSql, /if v_offer_id is not null then return v_offer_id/i)
+  assert.match(detailRequestFixSql, /grant execute on function public\.create_book_borrowing_request\(uuid,text\) to authenticated/i)
+})
+
+test('borrowing offer acceptance and responses lock requests before offers', () => {
+  const acceptance = detailRequestFixSql.match(
+    /create or replace function public\.accept_borrowing_offer\([\s\S]*?as \$\$([\s\S]*?)\$\$;/i,
+  )
+  const response = detailRequestFixSql.match(
+    /create or replace function public\.respond_borrowing_offer\([\s\S]*?as \$\$([\s\S]*?)\$\$;/i,
+  )
+  assert.ok(acceptance)
+  assert.ok(response)
+  for (const body of [acceptance[1], response[1]]) {
+    const requestLock = body.search(/where id = v_offer\.request_id\s+for update/i)
+    const offerLock = body.search(/where id = p_offer_id\s+for update/i)
+    assert.ok(requestLock >= 0 && offerLock > requestLock)
+  }
+  assert.match(acceptance[1], /insert into public\.book_loans/)
+  assert.match(acceptance[1], /if v_offer\.status = 'accepted' then[\s\S]*?select id into v_loan_id[\s\S]*?where offer_id = p_offer_id\s+and borrower_id = v_actor[\s\S]*?if v_loan_id is not null then return v_loan_id/i)
+  assert.match(acceptance[1], /v_book\.exchange_type not in \('share','borrow'\)/i)
+  assert.match(acceptance[1], /set status = 'loaned'/)
 })
 
 test('appointment history, rescheduling and reminders remain private and idempotent', () => {

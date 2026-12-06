@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { CalendarDays, HandHeart, ImagePlus, Search, Send, X } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { Button } from '../components/Button'
 import { BookiSelect } from '../components/BookiSelect'
 import { EmptyState } from '../components/EmptyState'
 import { useAuth } from '../hooks/useAuthState'
 import { useToast } from '../hooks/useToast'
 import { getSupabaseClient } from '../lib/supabase'
-import { userFacingError } from '../lib/userFacingError'
+import { safeErrorMetadata, userFacingError } from '../lib/userFacingError'
 
 type RequestStatus = 'searching' | 'has_offer' | 'confirmed' | 'fulfilled' | 'closed' | 'expired' | 'cancelled'
 type RequestStatusFilter = 'open' | 'all' | RequestStatus
@@ -17,6 +18,7 @@ type BorrowingRequestPage = { rows: BorrowingRequestRow[]; count: number }
 interface BorrowingRequestRow {
   id: string
   requester_id: string
+  target_book_id: string | null
   title: string
   author: string | null
   isbn: string | null
@@ -70,6 +72,7 @@ interface LoanExtensionRow {
 
 interface BorrowingNotificationRow {
   id: string
+  type: string
   title: string
   body: string
   link: string | null
@@ -80,6 +83,11 @@ interface BorrowingNotificationRow {
 interface PublicRequesterRow {
   id: string
   full_name: string
+}
+
+interface TargetBookOwnerRow {
+  id: string
+  owner_id: string
 }
 
 interface AvailableBookRow {
@@ -116,6 +124,7 @@ export function BorrowingPage() {
   const [requestError, setRequestError] = useState(false)
   const [requests, setRequests] = useState<BorrowingRequestRow[]>([])
   const [requesters, setRequesters] = useState<Record<string, string>>({})
+  const [targetBookOwners, setTargetBookOwners] = useState<Record<string, string>>({})
   const [offers, setOffers] = useState<BorrowingOfferRow[]>([])
   const [offerBookTitles, setOfferBookTitles] = useState<Record<string, string>>({})
   const [offerRequests, setOfferRequests] = useState<Record<string, OfferRequestRow>>({})
@@ -132,6 +141,7 @@ export function BorrowingPage() {
   const [loanLoadError, setLoanLoadError] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [offerSaving, setOfferSaving] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const [editTarget, setEditTarget] = useState<BorrowingRequestRow | null>(null)
   const requestCache = useRef(new Map<string, BorrowingRequestPage>())
@@ -198,11 +208,11 @@ export function BorrowingPage() {
       })
       .catch((cause: unknown) => {
         if (cancelled) return
-        console.error('Unable to load borrowing requests', cause)
+        console.error('Unable to load borrowing requests', safeErrorMetadata(cause))
         setRequests([])
         setRequestCount(0)
         setRequestError(true)
-        showToast('Chưa thể tải yêu cầu mượn sách. Hãy thử lại nha.', 'error')
+        showToast(userFacingError(cause, 'Chưa thể tải yêu cầu mượn sách. Hãy thử lại nha.'), 'error')
       })
       .finally(() => {
         if (requestInFlight.current.get(cacheKey) === currentRequest) {
@@ -218,17 +228,29 @@ export function BorrowingPage() {
     if (!supabase || requests.length === 0) return
     let cancelled = false
     const requesterIds = [...new Set(requests.map((request) => request.requester_id))]
+    const targetBookIds = [...new Set(requests
+      .map((request) => request.target_book_id)
+      .filter((id): id is string => Boolean(id)))]
     void (async () => {
       try {
-        const { data, error } = await supabase.from('public_profiles').select('id,full_name').in('id', requesterIds)
-        if (error) throw error
+        const [profilesResult, booksResult] = await Promise.all([
+          supabase.from('public_profiles').select('id,full_name').in('id', requesterIds),
+          targetBookIds.length > 0
+            ? supabase.from('public_books').select('id,owner_id').in('id', targetBookIds)
+            : Promise.resolve({ data: [], error: null }),
+        ])
+        if (profilesResult.error) throw profilesResult.error
+        if (booksResult.error) throw booksResult.error
         if (!cancelled) {
           setRequesters(Object.fromEntries(
-            ((data ?? []) as PublicRequesterRow[]).map((profile) => [profile.id, profile.full_name]),
+            ((profilesResult.data ?? []) as PublicRequesterRow[]).map((profile) => [profile.id, profile.full_name]),
+          ))
+          setTargetBookOwners(Object.fromEntries(
+            ((booksResult.data ?? []) as TargetBookOwnerRow[]).map((book) => [book.id, book.owner_id]),
           ))
         }
       } catch (cause) {
-        if (!cancelled) console.error('Unable to load public borrowing requesters', cause)
+        if (!cancelled) console.error('Unable to load public borrowing requesters', safeErrorMetadata(cause))
       }
     })()
     return () => { cancelled = true }
@@ -271,8 +293,8 @@ export function BorrowingPage() {
         }
       } catch (cause) {
         if (cancelled) return
-        console.error('Unable to load borrowing offers and notifications', cause)
-        showToast('Chưa thể tải đề nghị và thông báo mượn sách.', 'error')
+        console.error('Unable to load borrowing offers and notifications', safeErrorMetadata(cause))
+        showToast(userFacingError(cause, 'Chưa thể tải đề nghị và thông báo mượn sách.'), 'error')
       }
     })()
     return () => { cancelled = true }
@@ -309,8 +331,8 @@ export function BorrowingPage() {
         setLoanLoadError(false)
       } catch (cause) {
         if (cancelled) return
-        console.error('Unable to load loans and extensions', cause)
-        showToast('Chưa thể tải thông tin mượn/trả. Hãy thử lại nha.', 'error')
+        console.error('Unable to load loans and extensions', safeErrorMetadata(cause))
+        showToast(userFacingError(cause, 'Chưa thể tải thông tin mượn/trả. Hãy thử lại nha.'), 'error')
         setLoansLoaded(true)
         setLoanLoadError(true)
       }
@@ -332,6 +354,7 @@ export function BorrowingPage() {
 
   const createRequest = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (saving) return
     if (!user) {
       showToast('Bạn cần đăng nhập để đăng yêu cầu mượn.', 'error')
       return
@@ -400,14 +423,12 @@ export function BorrowingPage() {
       setRefreshKey((value) => value + 1)
       showToast('Đã đăng yêu cầu tìm mượn sách.', 'success')
     } catch (cause) {
-      console.error('Unable to create borrowing request', cause)
+      console.error('Unable to create borrowing request', safeErrorMetadata(cause))
       if (uploadedCoverPath) {
         const { error: cleanupError } = await supabase.storage.from('book-covers').remove([uploadedCoverPath])
-        if (cleanupError) console.error('Unable to clean up failed borrowing cover upload', cleanupError)
+        if (cleanupError) console.error('Unable to clean up failed borrowing cover upload', safeErrorMetadata(cleanupError))
       }
-      showToast(cause instanceof Error && (cause.message.startsWith('Ảnh') || cause.message.startsWith('Chưa thể tải ảnh'))
-        ? cause.message
-        : 'Chưa thể đăng yêu cầu. Kiểm tra thông tin và thử lại nha.', 'error')
+      showToast(userFacingError(cause, 'Chưa thể đăng yêu cầu. Kiểm tra thông tin và thử lại nha.'), 'error')
     } finally {
       setSaving(false)
     }
@@ -415,7 +436,7 @@ export function BorrowingPage() {
 
   const editRequest = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!supabase || !editTarget) return
+    if (saving || !supabase || !editTarget) return
     const form = new FormData(event.currentTarget)
     setSaving(true)
     try {
@@ -437,8 +458,8 @@ export function BorrowingPage() {
       setRefreshKey((value) => value + 1)
       showToast('Đã cập nhật yêu cầu tìm mượn.', 'success')
     } catch (cause) {
-      console.error('Unable to edit borrowing request', cause)
-      showToast('Chưa thể sửa yêu cầu. Hãy kiểm tra lại thông tin nha.', 'error')
+      console.error('Unable to edit borrowing request', safeErrorMetadata(cause))
+      showToast(userFacingError(cause, 'Chưa thể sửa yêu cầu. Hãy kiểm tra lại thông tin nha.'), 'error')
     } finally {
       setSaving(false)
     }
@@ -461,7 +482,7 @@ export function BorrowingPage() {
       setRefreshKey((value) => value + 1)
       showToast(action === 'cancel' ? 'Đã hủy yêu cầu.' : action === 'close' ? 'Đã đóng yêu cầu.' : 'Đã mở lại yêu cầu.', 'success')
     } catch (cause) {
-      console.error('Unable to manage borrowing request', cause)
+      console.error('Unable to manage borrowing request', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể cập nhật yêu cầu. Trạng thái hiện tại có thể đã thay đổi.'), 'error')
     }
   }
@@ -479,13 +500,15 @@ export function BorrowingPage() {
     setAvailableBooks([])
     setLoadingBooks(true)
     try {
-      const { data, error } = await supabase
+      let booksQuery = supabase
         .from('books')
         .select('id,title')
         .eq('owner_id', user.id)
         .eq('status', 'available')
         .in('exchange_type', ['share', 'borrow'])
         .order('title', { ascending: true })
+      if (request.target_book_id) booksQuery = booksQuery.eq('id', request.target_book_id)
+      const { data, error } = await booksQuery
       if (error) throw error
       setAvailableBooks((data ?? []) as AvailableBookRow[])
       if (!data?.length) {
@@ -493,8 +516,8 @@ export function BorrowingPage() {
         setOfferTarget(null)
       }
     } catch (cause) {
-      console.error('Unable to load books available for lending', cause)
-      showToast('Chưa thể tải danh sách sách của bạn. Hãy thử lại nha.', 'error')
+      console.error('Unable to load books available for lending', safeErrorMetadata(cause))
+      showToast(userFacingError(cause, 'Chưa thể tải danh sách sách của bạn. Hãy thử lại nha.'), 'error')
       setOfferTarget(null)
     } finally {
       setLoadingBooks(false)
@@ -503,7 +526,7 @@ export function BorrowingPage() {
 
   const submitOffer = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!offerTarget) return
+    if (offerSaving || !offerTarget) return
     if (!supabase) {
       showToast('Tính năng gửi đề nghị hiện chưa sẵn sàng.', 'error')
       return
@@ -515,6 +538,7 @@ export function BorrowingPage() {
       showToast('Chọn sách và khoảng thời gian cho mượn hợp lệ.', 'error')
       return
     }
+    setOfferSaving(true)
     try {
       const { data: offerId, error } = await supabase.rpc('create_borrowing_offer_for_book', {
         p_request_id: offerTarget.id,
@@ -529,8 +553,10 @@ export function BorrowingPage() {
       setRefreshKey((value) => value + 1)
       showToast('Đã gửi đề nghị cho mượn.', 'success')
     } catch (cause) {
-      console.error('Unable to create lending offer', cause)
-      showToast(cause instanceof Error && cause.message.includes('chưa') ? cause.message : 'Chưa thể gửi đề nghị. Sách có thể đã được cho mượn hoặc yêu cầu đã đóng.', 'error')
+      console.error('Unable to create lending offer', safeErrorMetadata(cause))
+      showToast(userFacingError(cause, 'Chưa thể gửi đề nghị. Sách có thể đã được cho mượn hoặc yêu cầu đã đóng.'), 'error')
+    } finally {
+      setOfferSaving(false)
     }
   }
 
@@ -544,8 +570,8 @@ export function BorrowingPage() {
       setRefreshKey((value) => value + 1)
       showToast('Đã xác nhận đề nghị và tạo phiếu mượn.', 'success')
     } catch (cause) {
-      console.error('Unable to accept borrowing offer', cause)
-      showToast('Chưa thể xác nhận đề nghị này.', 'error')
+      console.error('Unable to accept borrowing offer', safeErrorMetadata(cause))
+      showToast(userFacingError(cause, 'Chưa thể xác nhận đề nghị này.'), 'error')
     }
   }
 
@@ -561,8 +587,8 @@ export function BorrowingPage() {
       setRefreshKey((value) => value + 1)
       showToast(action === 'withdraw' ? 'Đã rút đề nghị cho mượn.' : 'Đã từ chối đề nghị cho mượn.', 'success')
     } catch (cause) {
-      console.error('Unable to respond to borrowing offer', cause)
-      showToast('Chưa thể cập nhật đề nghị.', 'error')
+      console.error('Unable to respond to borrowing offer', safeErrorMetadata(cause))
+      showToast(userFacingError(cause, 'Chưa thể cập nhật đề nghị.'), 'error')
     }
   }
 
@@ -574,7 +600,7 @@ export function BorrowingPage() {
       setRefreshKey((value) => value + 1)
       showToast('Đã đánh dấu trả sách, chờ người cho mượn xác nhận.', 'success')
     } catch (cause) {
-      console.error('Unable to mark loan returned', cause)
+      console.error('Unable to mark loan returned', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể cập nhật trạng thái trả sách.'), 'error')
     }
   }
@@ -587,7 +613,7 @@ export function BorrowingPage() {
       setRefreshKey((value) => value + 1)
       showToast('Đã xác nhận nhận lại sách.', 'success')
     } catch (cause) {
-      console.error('Unable to confirm returned loan', cause)
+      console.error('Unable to confirm returned loan', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể xác nhận nhận lại sách.'), 'error')
     }
   }
@@ -605,7 +631,7 @@ export function BorrowingPage() {
       showToast('Đã gửi yêu cầu gia hạn.', 'success')
       return true
     } catch (cause) {
-      console.error('Unable to request loan extension', cause)
+      console.error('Unable to request loan extension', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể gửi gia hạn. Ngày mới phải sau ngày hẹn trả hiện tại.'), 'error')
       return false
     }
@@ -622,7 +648,7 @@ export function BorrowingPage() {
       setRefreshKey((value) => value + 1)
       showToast(accept ? 'Đã chấp nhận gia hạn.' : 'Đã từ chối gia hạn.', 'success')
     } catch (cause) {
-      console.error('Unable to respond to loan extension', cause)
+      console.error('Unable to respond to loan extension', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể cập nhật yêu cầu gia hạn.'), 'error')
     }
   }
@@ -639,8 +665,8 @@ export function BorrowingPage() {
         .maybeSingle()
       if (error || !data) {
         const cause = error ?? new Error('Notification was not updated')
-        console.error('Unable to mark borrowing notification as read', cause)
-        showToast('Chưa thể đánh dấu thông báo đã đọc. Hãy thử lại nha.', 'error')
+        console.error('Unable to mark borrowing notification as read', safeErrorMetadata(cause))
+        showToast(userFacingError(cause, 'Chưa thể đánh dấu thông báo đã đọc. Hãy thử lại nha.'), 'error')
         return
       }
     }
@@ -651,7 +677,16 @@ export function BorrowingPage() {
           : item,
       ),
     )
-    setTab('loans')
+    if (notification.type === 'book_borrow_request') {
+      setTab('discover')
+      setStatusFilter('open')
+      setQuery('')
+      setDebouncedQuery('')
+    } else {
+      setTab('loans')
+    }
+    setRequestPage(0)
+    setRefreshKey((value) => value + 1)
   }
 
   if (!user) return null
@@ -715,7 +750,16 @@ export function BorrowingPage() {
           <h2 className="text-lg font-bold text-text-primary sm:col-span-2">Sửa yêu cầu tìm mượn</h2>
           <label className="text-sm font-medium text-text-primary sm:col-span-2">
             Tên sách <span className="text-accent-rose">*</span>
-            <input name="title" required minLength={2} maxLength={200} defaultValue={editTarget.title} className="field-control mt-1.5" />
+            <input
+              name="title"
+              required
+              minLength={2}
+              maxLength={200}
+              defaultValue={editTarget.title}
+              readOnly={Boolean(editTarget.target_book_id)}
+              className="field-control mt-1.5"
+            />
+            {editTarget.target_book_id && <span className="mt-1 block text-xs text-text-muted">Tên sách được gắn với bài đăng cụ thể.</span>}
           </label>
           <label className="text-sm text-text-primary">Tác giả<input name="author" maxLength={200} defaultValue={editTarget.author ?? ''} className="field-control mt-1.5" /></label>
           <label className="text-sm text-text-primary">ISBN<input name="isbn" maxLength={32} defaultValue={editTarget.isbn ?? ''} className="field-control mt-1.5" /></label>
@@ -755,7 +799,9 @@ export function BorrowingPage() {
           <label className="text-sm text-text-primary sm:col-span-2">Lời nhắn (không bắt buộc)<textarea name="message" rows={2} maxLength={1000} className="field-control mt-1.5 px-3 py-2.5" /></label>
           <div className="flex justify-end gap-2 sm:col-span-2">
             <Button type="button" variant="outline" onClick={() => setOfferTarget(null)}>Hủy</Button>
-            <Button type="submit" disabled={loadingBooks || availableBooks.length === 0 || !supabase}>Gửi đề nghị</Button>
+            <Button type="submit" disabled={offerSaving || loadingBooks || availableBooks.length === 0 || !supabase}>
+              {offerSaving ? 'Đang gửi…' : 'Gửi đề nghị'}
+            </Button>
           </div>
         </form>
       )}
@@ -832,6 +878,7 @@ export function BorrowingPage() {
         <div className="grid gap-3 sm:grid-cols-2">
           {requests.map((request) => {
             const own = request.requester_id === user.id
+            const canOffer = !request.target_book_id || targetBookOwners[request.target_book_id] === user.id
             const requestOffers = offers.filter((offer) => offer.request_id === request.id)
             return (
               <article key={request.id} className="glass-card rounded-2xl p-4 sm:p-5">
@@ -841,6 +888,14 @@ export function BorrowingPage() {
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <h2 className="font-bold text-text-primary">{request.title}</h2>
+                    {request.target_book_id && (
+                      <Link
+                        to={`/app/books/${encodeURIComponent(request.target_book_id)}`}
+                        className="mt-1 inline-flex text-xs font-medium text-accent-yellow hover:underline"
+                      >
+                        Yêu cầu cho cuốn sách cụ thể · Xem sách
+                      </Link>
+                    )}
                     {request.author && <p className="mt-1 text-sm text-text-muted">{request.author}</p>}
                   </div>
                   <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${requestStatusClass(request.status)}`}>{STATUS_LABELS[request.status]}</span>
@@ -903,7 +958,7 @@ export function BorrowingPage() {
                 {!own && (
                   (() => {
                     const ownOffer = offers.find((offer) => offer.request_id === request.id && offer.lender_id === user.id)
-                    return ownOffer ? (
+                    return ownOffer && ['pending', 'accepted'].includes(ownOffer.status) ? (
                       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-glass/10 pt-3">
                         <span className="text-xs text-text-muted">
                           Đề nghị của bạn: {offerStatusLabel(ownOffer.status)}
@@ -913,7 +968,7 @@ export function BorrowingPage() {
                           <Button size="sm" variant="outline" onClick={() => void respondOffer(ownOffer.id, 'withdraw')}>Rút đề nghị</Button>
                         )}
                       </div>
-                    ) : ['searching', 'has_offer'].includes(request.status) ? (
+                    ) : ['searching', 'has_offer'].includes(request.status) && canOffer ? (
                       <Button type="button" size="sm" className="mt-4" disabled={!supabase} onClick={() => void offerToLend(request)}>
                         <HandHeart className="h-4 w-4" /> Tôi có thể cho mượn
                       </Button>

@@ -12,8 +12,9 @@ import { useToast } from '../hooks/useToast'
 import { getAdapter, getAdapterMode } from '../lib/dataAdapter'
 import { CONDITION_LABELS, EXCHANGE_LABELS, STATUS_LABELS } from '../lib/constants'
 import { formatDistance, haversineDistance } from '../lib/geo'
-import { userFacingError } from '../lib/userFacingError'
+import { safeErrorMetadata, userFacingError } from '../lib/userFacingError'
 import { classifyBookCoverLuminance, readBookCoverLuminance, type BookCoverTone } from '../lib/bookAmbient.ts'
+import { getSupabaseClient } from '../lib/supabase'
 import type { Book, BookReportReason, CommunityReview, MemberTrust } from '../types/book'
 
 const REPORT_REASONS: { value: BookReportReason; label: string }[] = [
@@ -61,6 +62,13 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
     () => readRecentBooks(displayedBook?.id),
     [displayedBook?.id],
   )
+
+  useEffect(() => {
+    if (!requestOpen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = previousOverflow }
+  }, [requestOpen])
 
   useEffect(() => {
     let cancelled = false
@@ -216,7 +224,11 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
 
   const submitRequest = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!user || !displayedBook) return
+    if (requesting || !displayedBook) return
+    if (!user) {
+      setRequestError('Phiên đăng nhập không còn hiệu lực. Đăng nhập lại rồi thử nha.')
+      return
+    }
     const message = requestMessage.trim()
     if (message.length < 10 || message.length > 1000) {
       setRequestError('Lời nhắn cần có từ 10 đến 1000 ký tự.')
@@ -229,16 +241,31 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
     setRequestError(null)
     setRequesting(true)
     try {
-      const request = await getAdapter().createExchangeRequest(user.id, {
-        bookId: displayedBook.id,
-        offeredBookId: displayedBook.exchangeType === 'exchange' ? offeredBookId : undefined,
-        message,
-      })
-      showToast('Đã gửi lời đề nghị đến người đăng.', 'success')
-      if (request.chatId) navigate(`/app/messages/${request.chatId}`)
-      else navigate('/app/requests')
+      if (displayedBook.exchangeType === 'exchange') {
+        const request = await getAdapter().createExchangeRequest(user.id, {
+          bookId: displayedBook.id,
+          offeredBookId: offeredBookId || undefined,
+          message,
+        })
+        showToast('Đã gửi lời đề nghị trao đổi đến người đăng.', 'success')
+        if (request.chatId) navigate(`/app/messages/${request.chatId}`)
+        else navigate('/app/requests')
+      } else {
+        const supabase = getSupabaseClient()
+        if (!supabase) throw new Error('Tính năng gửi yêu cầu mượn cần kết nối Supabase.')
+        const { data: requestId, error } = await supabase.rpc('create_book_borrowing_request', {
+          p_book_id: displayedBook.id,
+          p_message: message,
+        })
+        if (error) throw error
+        if (!requestId) throw new Error('Không nhận được mã yêu cầu mượn đã lưu.')
+        showToast('Đã gửi yêu cầu mượn. Chủ sách sẽ phản hồi kèm thời hạn cho mượn.', 'success')
+        setRequestOpen(false)
+        setRequestMessage('')
+        navigate('/app/borrowing')
+      }
     } catch (cause) {
-      console.error('Unable to create a book request', cause)
+      console.error('Unable to create a book request', safeErrorMetadata(cause))
       setRequestError(userFacingError(cause, 'Chưa thể gửi lời đề nghị. Vui lòng thử lại.'))
     } finally {
       setRequesting(false)
@@ -519,8 +546,8 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
         </div>
       )}
       {requestOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-dark/85 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !requesting) setRequestOpen(false) }}>
-          <section role="dialog" aria-modal="true" aria-labelledby="request-title" className="glass-card w-full max-w-lg rounded-card p-5 sm:p-6">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto overscroll-contain bg-dark/85 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !requesting) setRequestOpen(false) }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="request-title" className="glass-card max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-card p-5 sm:p-6">
             <h2 id="request-title" className="text-lg font-bold text-text-primary">Gửi lời đề nghị</h2>
             <p className="mt-1 text-sm text-text-muted">Giới thiệu ngắn gọn bạn muốn kết nối ra sao về “{displayedBook.title}”.</p>
             <form onSubmit={(event) => void submitRequest(event)} className="mt-4 space-y-4">
