@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { localModerationProvider } from '../src/lib/bookiGuard.ts'
+
+const publicBookVisibilitySql = readFileSync(
+  new URL('../supabase-migration-booki-public-books-moderation-visibility.sql', import.meta.url),
+  'utf8',
+)
 
 test('a complete ordinary book listing receives a low-risk advisory', async () => {
   const result = await localModerationProvider.moderateText({
@@ -23,6 +29,32 @@ test('a complete ordinary book listing receives a low-risk advisory', async () =
   assert.equal(result.riskLevel, 'LOW')
   assert.equal(result.source, 'RULES')
   assert.match(result.reasons[0], /Chưa phát hiện/)
+})
+
+test('the final public book view hides listings until moderation clears them', () => {
+  for (const policy of [
+    'Books are viewable by everyone',
+    'all_books_select',
+    'all_books_insert',
+    'all_books_update',
+    'all_books_delete',
+  ]) {
+    assert.ok(
+      publicBookVisibilitySql.toLowerCase().includes(
+        `drop policy if exists "${policy.toLowerCase()}" on public.books;`,
+      ),
+    )
+  }
+  assert.match(publicBookVisibilitySql, /create or replace view public\.public_books/i)
+  assert.match(
+    publicBookVisibilitySql,
+    /where b\.moderation_status = 'cleared'\s+or public\.can_view_book_guard_item\(b\.owner_id\)/i,
+  )
+  assert.match(
+    publicBookVisibilitySql,
+    /left join public\.public_profiles as profile on profile\.id = b\.owner_id/i,
+  )
+  assert.match(publicBookVisibilitySql, /grant select on public\.public_books to anon, authenticated/i)
 })
 
 test('promotional spam, repeated characters, and several URLs are high risk', async () => {

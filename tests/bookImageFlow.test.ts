@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { dataUrlToBlob } from '../src/lib/imageCompression.ts'
-import { classifyUserFacingErrorMessage, userFacingError } from '../src/lib/userFacingError.ts'
+import { classifyUserFacingErrorMessage, safeErrorMetadata, userFacingError } from '../src/lib/userFacingError.ts'
 import { bookDescriptionUpdate, normalizeBookDescription } from '../src/lib/bookDescription.ts'
 import { validateBookForm } from '../src/lib/validation.ts'
 
@@ -112,5 +112,19 @@ test('borrowing lifecycle errors are translated to actionable Vietnamese message
   assert.equal(
     userFacingError(new Error('Requested date must be in the future'), 'fallback'),
     'Ngày trả mới cần sau hôm nay.',
+  )
+})
+
+test('database request errors retain actionable feedback by Supabase error code', () => {
+  const missingRequiredField = Object.assign(new Error('database constraint failure'), { code: '23502' })
+  const permissionDenied = Object.assign(new Error('permission denied'), { code: '42501' })
+  const missingRpc = Object.assign(new Error('function not found'), { code: 'PGRST202' })
+
+  assert.match(userFacingError(missingRequiredField, 'fallback'), /Tin nhắn của bạn vẫn được giữ lại/)
+  assert.equal(userFacingError(permissionDenied, 'fallback'), 'Bạn không có quyền thực hiện thao tác này.')
+  assert.match(userFacingError(missingRpc, 'fallback'), /cập nhật cấu hình máy chủ/)
+  assert.deepEqual(
+    safeErrorMetadata(Object.assign(new Error('private database details'), { code: '23502', status: 400 })),
+    { name: 'Error', code: '23502', status: 400 },
   )
 })

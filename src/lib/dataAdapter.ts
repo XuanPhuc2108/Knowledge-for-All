@@ -1173,7 +1173,7 @@ const supabaseAdapter: DataAdapter = {
       p_message: input.message,
       p_offered_book_id: input.offeredBookId ?? null,
     })
-    if (error) throw new Error(error.message)
+    if (error) throw error
     const row = Array.isArray(data) ? data[0] : data
     if (!row) throw new Error('Không thể tạo lời đề nghị.')
     return {

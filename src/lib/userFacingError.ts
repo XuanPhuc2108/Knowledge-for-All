@@ -52,6 +52,14 @@ const KNOWN_DOMAIN_ERRORS: Record<string, string> = {
   'This interaction cannot be completed': 'Lượt kết nối này chưa thể xác nhận hoàn tất.',
   'A completed interaction is required to review': 'Chỉ có thể gửi phản hồi sau khi hai bên xác nhận hoàn tất.',
   'An active request already exists for this book': 'Bạn đã có một lời đề nghị đang chờ hoặc đang kết nối về sách này.',
+  'A borrowing request for this book is already active': 'Cuốn sách đã có người gửi yêu cầu mượn đang chờ. Hãy xem lại lời nhắn trong BOOKI.',
+  'An active offer already exists': 'Bạn đã gửi đề nghị cho cuốn sách này. Hãy tải lại danh sách để xem trạng thái mới nhất.',
+  'Offer start date cannot be in the past': 'Ngày bắt đầu cho mượn không thể ở quá khứ.',
+  'This request is for a different book': 'Đề nghị phải gắn với đúng cuốn sách trong yêu cầu.',
+  'The offered book does not match the requested book': 'Cuốn sách được đề nghị không khớp với yêu cầu.',
+  'The offered book is no longer available': 'Cuốn sách này không còn sẵn sàng cho mượn.',
+  'This book is not available for lending': 'Cuốn sách này không còn sẵn sàng cho mượn.',
+  'Offer cannot be accepted': 'Đề nghị này đã thay đổi hoặc không còn chờ xử lý. Hãy tải lại danh sách.',
   'An active loan prevents this request from being cancelled or closed': 'Không thể hủy hoặc đóng yêu cầu khi khoản mượn vẫn đang diễn ra. Hoàn tất việc trả sách trước nha.',
   'Authentication required': 'Phiên đăng nhập không còn hiệu lực. Đăng nhập lại rồi thử nha.',
   'This request cannot be cancelled': 'Yêu cầu này không thể hủy ở trạng thái hiện tại.',
@@ -88,14 +96,26 @@ type ErrorContext = 'storage' | 'database'
 
 export function classifyUserFacingErrorMessage(
   message: string,
-  options: { context?: ErrorContext; bucket?: string; statusCode?: string } = {},
+  options: { context?: ErrorContext; bucket?: string; statusCode?: string; code?: string } = {},
 ): string | undefined {
   const normalized = message.trim()
   if (!normalized) return undefined
-  const { context, statusCode } = options
+  const { context, statusCode, code } = options
 
   if (/user already registered|email.{0,30}already registered|already.{0,20}registered/i.test(normalized)) {
     return 'Chưa thể tạo tài khoản. Nếu bạn đã có tài khoản, hãy đăng nhập hoặc dùng tính năng quên mật khẩu nha.'
+  }
+  if (code === '42501') {
+    return 'Bạn không có quyền thực hiện thao tác này.'
+  }
+  if (code === '23505') {
+    return 'Lời đề nghị đã tồn tại hoặc sách vừa được người khác kết nối. Hãy tải lại trang nha.'
+  }
+  if (code === '23502' || code === '23514') {
+    return 'Dữ liệu lời đề nghị chưa hợp lệ ở máy chủ. Tin nhắn của bạn vẫn được giữ lại; hãy thử lại sau nha.'
+  }
+  if (code === 'PGRST202') {
+    return 'Tính năng gửi đề nghị đang cần cập nhật cấu hình máy chủ. Tin nhắn của bạn vẫn được giữ lại; hãy thử lại sau nha.'
   }
 
   if (/unsupported provider|provider.{0,30}(?:not enabled|disabled)|provider_not_enabled/i.test(normalized)) {
@@ -157,12 +177,33 @@ export function classifyUserFacingErrorMessage(
 export function userFacingError(error: unknown, fallback: string): string {
   if (!(error instanceof Error) || !error.message.trim()) return fallback
   const message = error.message.trim()
+  const structuredError = error as Error & { code?: unknown; status?: unknown }
+  const code = typeof structuredError.code === 'string' ? structuredError.code : undefined
+  const statusCode = typeof structuredError.status === 'number' || typeof structuredError.status === 'string'
+    ? String(structuredError.status)
+    : undefined
   if (KNOWN_DOMAIN_ERRORS[message]) return KNOWN_DOMAIN_ERRORS[message]
   if (SAFE_VIETNAMESE_MESSAGES.some((safe) => message.startsWith(safe))) return message
-  const classified = classifyUserFacingErrorMessage(message)
+  const classified = classifyUserFacingErrorMessage(message, { code, statusCode })
   if (classified) return classified
   if (TECHNICAL_ERROR_PATTERNS.some((pattern) => pattern.test(message))) {
     return fallback
   }
   return message
+}
+
+export function safeErrorMetadata(error: unknown): {
+  name?: string
+  code?: string
+  status?: string | number
+} {
+  if (!(error instanceof Error)) return { name: 'UnknownError' }
+  const structuredError = error as Error & { code?: unknown; status?: unknown }
+  return {
+    name: error.name,
+    ...(typeof structuredError.code === 'string' ? { code: structuredError.code } : {}),
+    ...(typeof structuredError.status === 'string' || typeof structuredError.status === 'number'
+      ? { status: structuredError.status }
+      : {}),
+  }
 }

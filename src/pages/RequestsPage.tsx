@@ -288,7 +288,7 @@ export function RequestsPage() {
                       <Button size="sm" variant="outline" disabled={busyId === request.id} onClick={() => void runAction(request, 'reject', 'Đã cập nhật lời đề nghị.')}>
                         <X aria-hidden="true" className="h-4 w-4" /> Từ chối
                       </Button>
-                      {counterofferRequestId === request.id ? (
+                      {request.exchangeType === 'exchange' && (counterofferRequestId === request.id ? (
                         <div className="flex w-full flex-wrap items-end gap-2 rounded-xl border border-glass/10 p-3 sm:max-w-md">
                           <label className="flex-1 text-xs text-text-muted">
                             Cuốn thay thế
@@ -302,7 +302,7 @@ export function RequestsPage() {
                         </div>
                       ) : (
                         <Button size="sm" variant="ghost" onClick={() => setCounterofferRequestId(request.id)}>Đề nghị cuốn khác</Button>
-                      )}
+                      ))}
                     </>
                   )}
                   {!isOwner && request.status === 'counteroffer' && (
