@@ -15,6 +15,19 @@ type RequestStatusFilter = 'open' | 'all' | RequestStatus
 const REQUEST_PAGE_SIZE = 24
 type BorrowingRequestPage = { rows: BorrowingRequestRow[]; count: number }
 
+function isMissingBorrowingSchemaError(cause: unknown): boolean {
+  if (!cause || typeof cause !== 'object') return false
+  const record = cause as { code?: unknown; message?: unknown }
+  const code = typeof record.code === 'string' ? record.code : ''
+  const message = typeof record.message === 'string' ? record.message : ''
+  return (
+    code === 'PGRST205' ||
+    code === '42P01' ||
+    code === '42703' ||
+    /schema cache|does not exist|could not find the/i.test(message)
+  )
+}
+
 interface BorrowingRequestRow {
   id: string
   requester_id: string
@@ -208,6 +221,12 @@ export function BorrowingPage() {
       })
       .catch((cause: unknown) => {
         if (cancelled) return
+        if (isMissingBorrowingSchemaError(cause)) {
+          setRequests([])
+          setRequestCount(0)
+          setRequestError(false)
+          return
+        }
         console.error('Unable to load borrowing requests', safeErrorMetadata(cause))
         setRequests([])
         setRequestCount(0)
@@ -293,6 +312,11 @@ export function BorrowingPage() {
         }
       } catch (cause) {
         if (cancelled) return
+        if (isMissingBorrowingSchemaError(cause)) {
+          setOffers([])
+          setNotifications([])
+          return
+        }
         console.error('Unable to load borrowing offers and notifications', safeErrorMetadata(cause))
         showToast(userFacingError(cause, 'Chưa thể tải đề nghị và thông báo mượn sách.'), 'error')
       }
@@ -331,6 +355,13 @@ export function BorrowingPage() {
         setLoanLoadError(false)
       } catch (cause) {
         if (cancelled) return
+        if (isMissingBorrowingSchemaError(cause)) {
+          setLoans([])
+          setLoanExtensions([])
+          setLoansLoaded(true)
+          setLoanLoadError(false)
+          return
+        }
         console.error('Unable to load loans and extensions', safeErrorMetadata(cause))
         showToast(userFacingError(cause, 'Chưa thể tải thông tin mượn/trả. Hãy thử lại nha.'), 'error')
         setLoansLoaded(true)

@@ -1236,7 +1236,10 @@ const supabaseAdapter: DataAdapter = {
       .select('id, book_id, offered_book_id, requester_id, owner_id, message, status, created_at, owner_completed_at, requester_completed_at, completed_at')
       .or(`requester_id.eq.${userId},owner_id.eq.${userId}`)
       .order('created_at', { ascending: false })
-    if (error) throw new Error(error.message)
+    if (error) {
+      if (isMissingSchemaObject(error) || error.code === '42703') return []
+      throw new Error(error.message)
+    }
     const rows = data ?? []
     if (rows.length === 0) return []
     const bookIds = [...new Set(rows.flatMap((row) => [row.book_id, row.offered_book_id].filter(Boolean)))]
@@ -1343,7 +1346,10 @@ const supabaseAdapter: DataAdapter = {
         .select('*')
         .order('appointment_at', { ascending: true })
         .range(from, from + 99)
-      if (error) throw new Error(error.message)
+      if (error) {
+        if (isMissingSchemaObject(error)) return []
+        throw new Error(error.message)
+      }
       data.push(...(page ?? []))
       if (!page || page.length < 100) break
     }

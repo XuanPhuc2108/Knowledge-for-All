@@ -1,5 +1,4 @@
 import { lazy, Suspense, useEffect, useRef } from 'react'
-import { AnimatePresence } from 'framer-motion'
 import { Route, Routes, useLocation } from 'react-router-dom'
 import { AppLayout } from '../components/AppLayout'
 import { AuthGuard } from '../components/AuthGuard'
@@ -76,14 +75,11 @@ function Loading() {
 }
 
 export function AppRoutes({ onInitialRouteReady }: { onInitialRouteReady: () => void }) {
-  const location = useLocation()
-
   return (
     <Suspense fallback={<Loading />}>
       <InitialRouteReady onReady={onInitialRouteReady} />
       <RouteDocumentTitle />
-      <AnimatePresence mode="wait">
-        <Routes location={location} key={location.pathname}>
+      <Routes>
           <Route
             path="/"
             element={
@@ -263,8 +259,7 @@ export function AppRoutes({ onInitialRouteReady }: { onInitialRouteReady: () => 
               </PageTransition>
             }
           />
-        </Routes>
-      </AnimatePresence>
+      </Routes>
     </Suspense>
   )
 }

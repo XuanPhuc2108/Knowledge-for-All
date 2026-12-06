@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { BookOpen, CalendarDays, HandHeart, Home, Inbox, MapPin, Plus, Settings, ShieldAlert, User } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../hooks/useAuthState'
 import { getAdapter } from '../lib/dataAdapter'
@@ -113,7 +113,16 @@ export function AppLayout() {
               Bản dùng thử: thay đổi chỉ lưu trên thiết bị này.
             </p>
           )}
-          <Outlet context={{ role, roleError } satisfies AppLayoutContext} />
+          <Suspense
+            fallback={(
+              <div className="space-y-4 py-4" role="status" aria-label="Đang tải nội dung">
+                <div className="h-8 w-56 animate-pulse rounded-xl bg-[rgb(var(--color-interactive-surface)/.7)]" />
+                <div className="h-44 animate-pulse rounded-2xl bg-[rgb(var(--color-interactive-surface)/.55)]" />
+              </div>
+            )}
+          >
+            <Outlet context={{ role, roleError } satisfies AppLayoutContext} />
+          </Suspense>
         </main>
       </div>
 
