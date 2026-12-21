@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3, MapPin, X } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { Button } from '../components/Button'
-import { EmptyState } from '../components/EmptyState'
 import { useAuth } from '../hooks/useAuthState'
 import { useToast } from '../hooks/useToast'
 import { getTodayVietnamDateKey, parseIsoDateKey } from '../lib/borrowingValidation'
@@ -107,7 +106,7 @@ export function SchedulePage() {
         throw new Error('Tính năng lịch hẹn hiện chưa được cấu hình kết nối máy chủ.')
       }
 
-      const [appointmentRows, exchangeRows, loanResult] = await Promise.all([
+      const [appointmentResult, exchangeResult, loanResult] = await Promise.allSettled([
         getAdapter().getAppointments(user.id),
         getAdapter().getExchangeRequests(user.id),
         supabase
@@ -116,20 +115,55 @@ export function SchedulePage() {
           .or(`borrower_id.eq.${user.id},lender_id.eq.${user.id}`)
           .order('expected_return_date', { ascending: true }),
       ])
-      if (loanResult.error) throw loanResult.error
 
-      const loanRows = (loanResult.data ?? []) as LoanRow[]
-      const requestIds = [...new Set(loanRows.map((loan) => loan.request_id).filter(Boolean))]
-      const requestResult = requestIds.length > 0
-        ? await supabase.from('borrowing_requests').select('id,title').in('id', requestIds)
-        : { data: [], error: null }
-      if (requestResult.error) throw requestResult.error
+      const failures: unknown[] = []
+      let appointmentRows: BookAppointment[] = []
+      let exchangeRows: ExchangeRequest[] = []
+      let loanRows: LoanRow[] = []
+      let nextLoanTitles: Record<string, string> = {}
+
+      if (appointmentResult.status === 'fulfilled') {
+        appointmentRows = appointmentResult.value
+      } else {
+        failures.push(appointmentResult.reason)
+      }
+      if (exchangeResult.status === 'fulfilled') {
+        exchangeRows = exchangeResult.value
+      } else {
+        failures.push(exchangeResult.reason)
+      }
+      if (loanResult.status === 'fulfilled') {
+        const result = loanResult.value
+        if (result.error) {
+          failures.push(result.error)
+        } else {
+          loanRows = (result.data ?? []) as LoanRow[]
+          const requestIds = [...new Set(loanRows.map((loan) => loan.request_id).filter(Boolean))]
+          if (requestIds.length > 0) {
+            const requestResult = await supabase
+              .from('borrowing_requests')
+              .select('id,title')
+              .in('id', requestIds)
+            if (requestResult.error) {
+              failures.push(requestResult.error)
+            } else {
+              nextLoanTitles = Object.fromEntries(
+                (requestResult.data ?? []).map((request) => [request.id, request.title]),
+              )
+            }
+          }
+        }
+      } else {
+        failures.push(loanResult.reason)
+      }
 
       setAppointments(appointmentRows)
       setExchanges(exchangeRows)
       setLoans(loanRows)
-      setLoanTitles(Object.fromEntries((requestResult.data ?? []).map((request) => [request.id, request.title])))
-      setError(null)
+      setLoanTitles(nextLoanTitles)
+      setError(failures.length > 0
+        ? userFacingError(failures[0], 'Chưa thể tải toàn bộ lịch và hạn trả. Một phần dữ liệu có thể chưa được cập nhật.')
+        : null)
     } catch (cause) {
       console.error('Unable to load schedule', safeErrorMetadata(cause))
       setError(userFacingError(cause, 'Chưa thể tải lịch và hạn trả. Vui lòng thử lại.'))
@@ -541,10 +575,17 @@ export function SchedulePage() {
         <div className="grid gap-3 sm:grid-cols-2" role="status" aria-label="Đang tải lịch">
           {[0, 1, 2, 3].map((item) => <div key={item} className="glass-card h-24 animate-pulse rounded-2xl" />)}
         </div>
-      ) : error ? (
-        <EmptyState title="Chưa mở được lịch" description={error} actionLabel="Thử lại" onAction={() => setRefreshKey((key) => key + 1)} />
       ) : (
         <>
+          {error && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-accent-rose/25 bg-accent-rose/10 p-4">
+              <div>
+                <p className="text-sm font-bold text-accent-rose">Chưa mở được toàn bộ lịch</p>
+                <p className="mt-1 text-sm text-text-muted">{error}</p>
+              </div>
+              <Button type="button" variant="outline" onClick={() => setRefreshKey((key) => key + 1)}>Thử lại</Button>
+            </div>
+          )}
           <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Tổng quan lịch">
             <Summary label="Hẹn hôm nay" value={todayAppointments.length} />
             <Summary label="Sắp tới" value={upcoming.length} />
