@@ -4,6 +4,7 @@ import { BookForm } from '../components/BookForm'
 import { CameraCapture } from '../components/CameraCapture'
 import { EmptyState } from '../components/EmptyState'
 import { useAuth } from '../hooks/useAuthState'
+import { invalidateBookListings } from '../hooks/useBooks'
 import { useToast } from '../hooks/useToast'
 import { runBookSubmission } from '../lib/bookCreatePipeline'
 import { getAdapter } from '../lib/dataAdapter'
@@ -57,8 +58,11 @@ export function EditBookPage() {
         author: data.author ?? '',
         contactPhone: data.contactPhone ?? '',
         contactEmail: data.contactEmail ?? '',
+        contactZaloUrl: data.contactZaloUrl ?? '',
+        contactMessengerUrl: data.contactMessengerUrl ?? '',
       }))
       if (!updated) return
+      invalidateBookListings(user.id)
       showToast('Đã cập nhật bài đăng.', 'success')
       navigate(`/app/books/${book.id}`, { replace: true })
     } catch (cause) {

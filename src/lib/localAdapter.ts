@@ -13,6 +13,7 @@ import type {
 } from '../types/book'
 import type { UpdateProfileInput, UserProfile } from '../types/user'
 import { bookDescriptionUpdate } from './bookDescription.ts'
+import { localBorrowingStore } from './localBorrowing.ts'
 import { isLocalPreviewMode } from './localPreview.ts'
 
 const USERS_KEY = 'sgn_users'
@@ -413,10 +414,30 @@ export const localAdapter = {
       }
       current.status = action === 'accept' ? 'accepted' : 'rejected'
     } else if (action === 'cancel') {
-      if (actorId !== current.requesterId || current.status !== 'pending') throw new Error('Không thể hủy đề nghị này.')
+      if (actorId !== current.requesterId || !['pending', 'counteroffer'].includes(current.status)) {
+        throw new Error('Không thể hủy đề nghị này.')
+      }
       current.status = 'cancelled'
-    } else {
-      throw new Error('Tính năng xác nhận hoàn tất hiện chưa khả dụng.')
+    } else if (action === 'confirm-completion') {
+      if (current.status !== 'accepted' || (actorId !== current.ownerId && actorId !== current.requesterId)) {
+        throw new Error('This exchange cannot be completed')
+      }
+      const timestamp = now()
+      if (actorId === current.ownerId) {
+        current.ownerCompletedAt = current.ownerCompletedAt ?? timestamp
+      } else {
+        current.requesterCompletedAt = current.requesterCompletedAt ?? timestamp
+      }
+      if (current.ownerCompletedAt && current.requesterCompletedAt) {
+        current.status = 'completed'
+        current.completedAt = timestamp
+        const books = readBooks().map((book) =>
+          book.id === current.bookId || book.id === current.offeredBookId
+            ? { ...book, status: 'exchanged' as const, updatedAt: timestamp }
+            : book,
+        )
+        writeBooks(books)
+      }
     }
     writeExchanges(exchanges)
     return current.status
@@ -433,9 +454,12 @@ export const localAdapter = {
     }
   },
 
-  async getAppointments(): Promise<BookAppointment[]> {
+  async getAppointments(userId: string): Promise<BookAppointment[]> {
     try {
-      return JSON.parse(localStorage.getItem(APPOINTMENTS_KEY) ?? '[]') as BookAppointment[]
+      const appointments = JSON.parse(localStorage.getItem(APPOINTMENTS_KEY) ?? '[]') as BookAppointment[]
+      return appointments
+        .filter((item) => item.participantA === userId || item.participantB === userId)
+        .sort((a, b) => a.appointmentAt.localeCompare(b.appointmentAt))
     } catch {
       return []
     }
@@ -451,8 +475,36 @@ export const localAdapter = {
     notes?: string
   }): Promise<BookAppointment> {
     const actorId = getSessionUserId()
-    if (!actorId) throw new Error('Cần đăng nhập để tạo lịch hẹn.')
+    if (!actorId) throw new Error('Authentication required')
+    if (new Date(input.appointmentAt) <= new Date()) throw new Error('Appointment must be in the future')
+    if (input.location.trim().length < 3 || input.location.trim().length > 300) {
+      throw new Error('Meeting location must contain 3 to 300 characters')
+    }
     const appointments = JSON.parse(localStorage.getItem(APPOINTMENTS_KEY) ?? '[]') as BookAppointment[]
+    let participantA: string
+    let participantB: string
+    if (input.kind === 'exchange') {
+      const exchange = readExchanges().find((item) => item.id === input.exchangeRequestId)
+      if (!exchange) throw new Error('Exchange not found')
+      if (actorId !== exchange.requesterId && actorId !== exchange.ownerId) {
+        throw new Error('Only exchange participants can schedule')
+      }
+      if (exchange.status !== 'accepted') throw new Error('Exchange must be accepted before scheduling')
+      if (appointments.some((a) => a.exchangeRequestId === exchange.id && ['proposed', 'confirmed', 'reschedule_requested'].includes(a.status))) {
+        throw new Error('An active appointment already exists')
+      }
+      participantA = exchange.requesterId
+      participantB = exchange.ownerId
+    } else {
+      const loan = localBorrowingStore.getLoans(actorId).find((item) => item.id === input.loanId)
+      if (!loan) throw new Error('Loan not found')
+      if (loan.status === 'completed' || loan.status === 'cancelled') throw new Error('Loan is not active')
+      if (appointments.some((a) => a.loanId === loan.id && ['proposed', 'confirmed', 'reschedule_requested'].includes(a.status))) {
+        throw new Error('An active appointment already exists')
+      }
+      participantA = loan.borrower_id
+      participantB = loan.lender_id
+    }
     const appointment: BookAppointment = {
       id: generateId(),
       kind: input.kind,
@@ -460,12 +512,12 @@ export const localAdapter = {
       loanId: input.loanId,
       rescheduleOf: undefined,
       proposerId: actorId,
-      participantA: actorId,
-      participantB: actorId,
+      participantA,
+      participantB,
       appointmentAt: input.appointmentAt,
       endAt: input.endAt,
       location: input.location.trim(),
-      notes: input.notes?.trim(),
+      notes: input.notes?.trim() || undefined,
       status: 'proposed',
       createdAt: now(),
     }
@@ -482,11 +534,18 @@ export const localAdapter = {
     notes?: string
   }): Promise<BookAppointment> {
     const actorId = getSessionUserId()
-    if (!actorId) throw new Error('Cần đăng nhập để đổi lịch hẹn.')
+    if (!actorId) throw new Error('Authentication required')
+    if (new Date(input.appointmentAt) <= new Date()) throw new Error('Appointment must be in the future')
     const appointments = JSON.parse(localStorage.getItem(APPOINTMENTS_KEY) ?? '[]') as BookAppointment[]
     const current = appointments.find((item) => item.id === input.appointmentId)
-    if (!current) throw new Error('Không tìm thấy lịch hẹn.')
-    if (current.status !== 'confirmed') throw new Error('Chỉ có thể đề xuất đổi lịch đã xác nhận.')
+    if (!current) throw new Error('Appointment not found')
+    if (actorId !== current.participantA && actorId !== current.participantB) {
+      throw new Error('Only appointment participants can reschedule')
+    }
+    if (current.status !== 'confirmed') throw new Error('Only a confirmed appointment can be rescheduled')
+    if (appointments.some((item) => item.rescheduleOf === current.id && ['proposed', 'confirmed', 'reschedule_requested'].includes(item.status))) {
+      throw new Error('A reschedule proposal is already awaiting a response')
+    }
     const replacement: BookAppointment = {
       ...current,
       id: generateId(),
@@ -494,7 +553,7 @@ export const localAdapter = {
       appointmentAt: input.appointmentAt,
       endAt: input.endAt,
       location: input.location.trim(),
-      notes: input.notes?.trim(),
+      notes: input.notes?.trim() || undefined,
       rescheduleOf: current.id,
       status: 'proposed',
       confirmedBy: undefined,
@@ -507,16 +566,47 @@ export const localAdapter = {
   },
 
   async respondAppointment(appointmentId: string, action: 'confirm' | 'reject' | 'reschedule' | 'cancel'): Promise<string> {
+    const actorId = getSessionUserId()
+    if (!actorId) throw new Error('Authentication required')
     const appointments = JSON.parse(localStorage.getItem(APPOINTMENTS_KEY) ?? '[]') as BookAppointment[]
     const appointment = appointments.find((item) => item.id === appointmentId)
-    if (!appointment) throw new Error('Không tìm thấy lịch hẹn.')
-    appointment.status = action === 'confirm'
-      ? 'confirmed'
-      : action === 'reschedule'
-        ? 'reschedule_requested'
-        : action === 'reject'
-          ? 'rejected'
-          : 'cancelled'
+    if (!appointment) throw new Error('Appointment not found')
+    if (actorId !== appointment.participantA && actorId !== appointment.participantB) {
+      throw new Error('Only appointment participants can respond')
+    }
+    if (action === 'confirm') {
+      if (!['proposed', 'reschedule_requested'].includes(appointment.status)) {
+        throw new Error('Appointment is no longer awaiting confirmation')
+      }
+      if (actorId === appointment.proposerId) {
+        throw new Error('The other participant must confirm the appointment')
+      }
+      if (appointment.rescheduleOf) {
+        const previous = appointments.find((item) => item.id === appointment.rescheduleOf)
+        if (!previous || previous.status !== 'confirmed') {
+          throw new Error('The confirmed appointment changed; refresh and try again')
+        }
+        previous.status = 'rescheduled'
+      }
+      appointment.status = 'confirmed'
+      appointment.confirmedBy = actorId
+      appointment.confirmedAt = now()
+    } else if (action === 'reject') {
+      if (!['proposed', 'reschedule_requested'].includes(appointment.status)) {
+        throw new Error('Appointment is no longer awaiting a response')
+      }
+      if (actorId === appointment.proposerId) {
+        throw new Error('The other participant must respond to the appointment')
+      }
+      appointment.status = 'rejected'
+    } else if (action === 'cancel') {
+      if (!['proposed', 'confirmed', 'reschedule_requested'].includes(appointment.status)) {
+        throw new Error('Appointment can no longer be cancelled')
+      }
+      appointment.status = 'cancelled'
+    } else {
+      throw new Error('Use propose_book_appointment_reschedule with the new time')
+    }
     localStorage.setItem(APPOINTMENTS_KEY, JSON.stringify(appointments))
     return appointment.status
   },

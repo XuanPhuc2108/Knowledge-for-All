@@ -4,6 +4,7 @@ import { Link, useOutletContext } from 'react-router-dom'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { useToast } from '../hooks/useToast'
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { getAdapter } from '../lib/dataAdapter'
 import { normalizeBookSearch } from '../lib/search'
 import { userFacingError } from '../lib/userFacingError'
@@ -65,6 +66,7 @@ export function ModerationPage() {
   const [memberRoleFilter, setMemberRoleFilter] = useState<MemberRoleFilter>('all')
   const [memberSort, setMemberSort] = useState<'newest' | 'oldest'>('newest')
   const [memberPage, setMemberPage] = useState(1)
+  useBodyScrollLock(Boolean(deleteTarget))
 
   useEffect(() => {
     if (!role || role === 'user') return
@@ -553,7 +555,7 @@ export function ModerationPage() {
 
       {deleteTarget && (
         <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-dark/80 p-4"
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-dark/80 p-4 backdrop-blur-sm"
           role="presentation"
           onMouseDown={(event) => { if (event.target === event.currentTarget && busyId !== deleteTarget.bookId) setDeleteTarget(null) }}
           onKeyDown={(event) => { if (event.key === 'Escape' && busyId !== deleteTarget.bookId) setDeleteTarget(null) }}

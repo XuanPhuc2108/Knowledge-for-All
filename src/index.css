@@ -112,10 +112,51 @@
     background-color: rgb(var(--color-dark));
     color: rgb(var(--color-text-primary));
     font-family: 'Be Vietnam Pro', sans-serif;
-    overflow-x: hidden;
+    overflow-x: clip;
     scroll-behavior: auto;
     scroll-padding-top: 7rem;
     transition: background-color 220ms ease, color 220ms ease;
+  }
+
+  html {
+    scrollbar-width: thin;
+    scrollbar-color: rgb(var(--color-accent) / 0.35) rgb(var(--color-dark));
+  }
+
+  :root[data-theme='light'] {
+    scrollbar-color: #CFC4A9 #F3F2ED;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: rgb(var(--color-dark));
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid rgb(var(--color-dark));
+    border-radius: 9999px;
+    background: rgb(var(--color-glass) / 0.24);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgb(var(--color-accent) / 0.55);
+  }
+
+  :root[data-theme='light'] ::-webkit-scrollbar-track {
+    background: #F3F2ED;
+  }
+
+  :root[data-theme='light'] ::-webkit-scrollbar-thumb {
+    border: 2px solid #F3F2ED;
+    background: #D6CCB4;
+  }
+
+  :root[data-theme='light'] ::-webkit-scrollbar-thumb:hover {
+    background: #B9AA89;
   }
 
   body {

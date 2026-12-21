@@ -480,6 +480,13 @@ function favoriteTableError(error: { code?: string; message: string }): Error {
   return new Error(error.message)
 }
 
+function toSupabaseError(error: { message: string; code?: string; status?: number | string }): Error {
+  return Object.assign(new Error(error.message), {
+    ...(error.code ? { code: error.code } : {}),
+    ...(error.status !== undefined ? { status: error.status } : {}),
+  })
+}
+
 const supabaseAdapter: DataAdapter = {
   async getCurrentUser() {
     const supabase = getSupabaseClient()
@@ -707,8 +714,14 @@ const supabaseAdapter: DataAdapter = {
         if (normalizedFilters.status) query = query.eq('status', normalizedFilters.status)
         if (normalizedFilters.exchangeType) query = query.eq('exchange_type', normalizedFilters.exchangeType)
         if (normalizedFilters.search) {
-          const term = normalizedFilters.search.replace(/,/g, ' ').trim()
-          if (term) query = query.or(`title.ilike.%${term}%,author.ilike.%${term}%,category.ilike.%${term}%,description.ilike.%${term}%`)
+          const term = normalizedFilters.search
+            .replaceAll('\n', ' ')
+            .replaceAll('\r', ' ')
+            .replace(/\\/g, '\\\\')
+            .replace(/"/g, '\\"')
+            .replace(/[%_]/g, '\\$&')
+            .trim()
+          if (term) query = query.or(`title.ilike."%${term}%",author.ilike."%${term}%",category.ilike."%${term}%",description.ilike."%${term}%"`)
         }
         if (limit !== undefined) query = query.range(offset, offset + limit - 1)
         return query
@@ -908,10 +921,10 @@ const supabaseAdapter: DataAdapter = {
     }
     if (input.latitude !== undefined) payload.latitude = input.latitude
     if (input.longitude !== undefined) payload.longitude = input.longitude
-    if (input.contactPhone !== undefined) payload.contact_phone = input.contactPhone
-    if (input.contactEmail !== undefined) payload.contact_email = input.contactEmail
-    if (input.contactZaloUrl !== undefined) payload.contact_zalo_url = input.contactZaloUrl
-    if (input.contactMessengerUrl !== undefined) payload.contact_messenger_url = input.contactMessengerUrl
+    if (input.contactPhone !== undefined) payload.contact_phone = input.contactPhone || null
+    if (input.contactEmail !== undefined) payload.contact_email = input.contactEmail || null
+    if (input.contactZaloUrl !== undefined) payload.contact_zalo_url = input.contactZaloUrl || null
+    if (input.contactMessengerUrl !== undefined) payload.contact_messenger_url = input.contactMessengerUrl || null
     if (input.status !== undefined) payload.status = input.status
 
     try {
@@ -922,7 +935,7 @@ const supabaseAdapter: DataAdapter = {
         .eq('owner_id', ownerId)
         .select(OWN_BOOK_COLUMNS)
         .single()
-      if (error) throw new Error(error.message)
+      if (error) throw toSupabaseError(error)
       cachedBookImages.delete(id)
       const retainedImages = new Set((input.imageUrls ?? []).map((url) => getOwnedBookCoverPath(url, ownerId)))
       const replacedPaths = oldImageUrls
@@ -1021,7 +1034,7 @@ const supabaseAdapter: DataAdapter = {
       reason,
       details: details?.trim() || null,
     })
-    if (error) throw new Error(error.message)
+    if (error) throw toSupabaseError(error)
   },
 
   async getMyAppRole(userId) {
@@ -1237,8 +1250,7 @@ const supabaseAdapter: DataAdapter = {
       .or(`requester_id.eq.${userId},owner_id.eq.${userId}`)
       .order('created_at', { ascending: false })
     if (error) {
-      if (isMissingSchemaObject(error) || error.code === '42703') return []
-      throw new Error(error.message)
+      throw toSupabaseError(error)
     }
     const rows = data ?? []
     if (rows.length === 0) return []
@@ -1249,9 +1261,9 @@ const supabaseAdapter: DataAdapter = {
       supabase.from('public_profiles').select('id, full_name').in('id', participantIds),
       supabase.from('chats').select('id, book_id, owner_id, requester_id').in('book_id', bookIds),
     ])
-    if (booksResult.error) throw new Error(booksResult.error.message)
-    if (profilesResult.error) throw new Error(profilesResult.error.message)
-    if (chatsResult.error) throw new Error(chatsResult.error.message)
+    if (booksResult.error) throw toSupabaseError(booksResult.error)
+    if (profilesResult.error) throw toSupabaseError(profilesResult.error)
+    if (chatsResult.error) throw toSupabaseError(chatsResult.error)
     const booksById = new Map((booksResult.data ?? []).map((book) => [book.id, book]))
     const namesById = new Map((profilesResult.data ?? []).map((profile) => [profile.id, profile.full_name]))
     const chatsByParticipant = new Map((chatsResult.data ?? []).map((chat) => [
@@ -1292,7 +1304,7 @@ const supabaseAdapter: DataAdapter = {
         p_offered_book_id: options.offeredBookId ?? null,
         p_message: options.message ?? null,
       })
-      if (error) throw new Error(error.message)
+      if (error) throw toSupabaseError(error)
       return typeof data === 'string' ? data : 'counteroffer'
     }
     if (action === 'accept' || action === 'reject') {
@@ -1300,14 +1312,32 @@ const supabaseAdapter: DataAdapter = {
         p_request_id: requestId,
         p_action: action,
       })
-      if (error) throw new Error(error.message)
+      if (error) throw toSupabaseError(error)
       return typeof data === 'string' ? data : action
+    }
+    if (action === 'cancel') {
+      const { data, error } = await supabase.rpc('respond_book_exchange', {
+        p_request_id: requestId,
+        p_action: 'cancel',
+      })
+      if (error) {
+        if (error.code === 'PGRST202') {
+          const fallback = await supabase.rpc('update_book_exchange_request', {
+            p_request_id: requestId,
+            p_action: 'cancel',
+          })
+          if (fallback.error) throw toSupabaseError(fallback.error)
+          return typeof fallback.data === 'string' ? fallback.data : 'cancelled'
+        }
+        throw toSupabaseError(error)
+      }
+      return typeof data === 'string' ? data : 'cancelled'
     }
     const { data, error } = await supabase.rpc('update_book_exchange_request', {
       p_request_id: requestId,
       p_action: action,
     })
-    if (error) throw new Error(error.message)
+    if (error) throw toSupabaseError(error)
     if (typeof data !== 'string') throw new Error('Không thể cập nhật lời đề nghị.')
     return data
   },
@@ -1337,18 +1367,18 @@ const supabaseAdapter: DataAdapter = {
     }))
   },
 
-  async getAppointments() {
+  async getAppointments(userId) {
     const supabase = getSupabaseClient()!
     const data = []
     for (let from = 0; ; from += 100) {
       const { data: page, error } = await supabase
         .from('book_appointments')
         .select('*')
+        .or(`participant_a.eq.${userId},participant_b.eq.${userId}`)
         .order('appointment_at', { ascending: true })
         .range(from, from + 99)
       if (error) {
-        if (isMissingSchemaObject(error)) return []
-        throw new Error(error.message)
+        throw toSupabaseError(error)
       }
       data.push(...(page ?? []))
       if (!page || page.length < 100) break
@@ -1384,7 +1414,7 @@ const supabaseAdapter: DataAdapter = {
       p_location: input.location,
       p_notes: input.notes ?? null,
     })
-    if (error) throw new Error(error.message)
+    if (error) throw toSupabaseError(error)
     const appointmentId = typeof data === 'string' ? data : null
     if (!appointmentId) throw new Error('Không thể tạo lịch hẹn.')
     const { data: row, error: loadError } = await supabase
@@ -1392,7 +1422,7 @@ const supabaseAdapter: DataAdapter = {
       .select('*')
       .eq('id', appointmentId)
       .single()
-    if (loadError) throw new Error(loadError.message)
+    if (loadError) throw toSupabaseError(loadError)
     return {
       id: row.id,
       kind: row.kind,
@@ -1422,7 +1452,7 @@ const supabaseAdapter: DataAdapter = {
       p_location: input.location,
       p_notes: input.notes ?? null,
     })
-    if (error) throw new Error(error.message)
+    if (error) throw toSupabaseError(error)
     const appointmentId = typeof data === 'string' ? data : null
     if (!appointmentId) throw new Error('Không thể đề xuất giờ mới.')
     const { data: row, error: loadError } = await supabase
@@ -1430,7 +1460,7 @@ const supabaseAdapter: DataAdapter = {
       .select('*')
       .eq('id', appointmentId)
       .single()
-    if (loadError) throw new Error(loadError.message)
+    if (loadError) throw toSupabaseError(loadError)
     return {
       id: row.id,
       kind: row.kind,
@@ -1457,7 +1487,7 @@ const supabaseAdapter: DataAdapter = {
       p_appointment_id: appointmentId,
       p_action: action,
     })
-    if (error) throw new Error(error.message)
+    if (error) throw toSupabaseError(error)
     return typeof data === 'string' ? data : action
   },
 
@@ -1529,7 +1559,7 @@ const supabaseAdapter: DataAdapter = {
       .insert({ chat_id: chatId, sender_id: senderId, body: normalizedBody })
       .select('id, chat_id, sender_id, body, created_at')
       .single()
-    if (error) throw new Error(error.message)
+    if (error) throw toSupabaseError(error)
     return {
       id: data.id,
       chatId: data.chat_id,
@@ -1652,7 +1682,7 @@ const supabaseAdapter: DataAdapter = {
       p_description_rating: input.descriptionRating,
       p_comment: input.comment,
     })
-    if (error) throw new Error(error.message)
+    if (error) throw toSupabaseError(error)
   },
 }
 

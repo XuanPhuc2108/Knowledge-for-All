@@ -1,32 +1,48 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { CalendarDays, HandHeart, ImagePlus, Search, Send, X } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Button } from '../components/Button'
 import { BookiSelect } from '../components/BookiSelect'
 import { EmptyState } from '../components/EmptyState'
 import { useAuth } from '../hooks/useAuthState'
 import { useToast } from '../hooks/useToast'
+import {
+  addDaysToDateKey,
+  getTodayVietnamDateKey,
+  parseIsoDateKey,
+  validateBorrowingOfferForm,
+  validateBorrowingRequestForm,
+  validateLoanExtensionForm,
+  type BorrowingFieldKey,
+  type BorrowingFormValues,
+} from '../lib/borrowingValidation'
+import { getAdapterMode } from '../lib/dataAdapter'
+import { localBorrowingStore } from '../lib/localBorrowing'
+import { normalizeBookSearch } from '../lib/search'
 import { getSupabaseClient } from '../lib/supabase'
 import { safeErrorMetadata, userFacingError } from '../lib/userFacingError'
+import type { Book } from '../types/book'
 
 type RequestStatus = 'searching' | 'has_offer' | 'confirmed' | 'fulfilled' | 'closed' | 'expired' | 'cancelled'
 type RequestStatusFilter = 'open' | 'all' | RequestStatus
 
 const REQUEST_PAGE_SIZE = 24
-type BorrowingRequestPage = { rows: BorrowingRequestRow[]; count: number }
+const BORROWING_NOTIFICATION_TYPES = new Set([
+  'book_borrow_request',
+  'borrowing_offer',
+  'borrowing_confirmed',
+  'borrowing_offer_withdrawn',
+  'borrowing_offer_rejected',
+  'borrowing_offer_not_selected',
+  'loan_extension',
+  'extension_accepted',
+  'extension_rejected',
+  'return_confirmation',
+  'loan_return_confirmed',
+  'loan_reminder',
+])
 
-function isMissingBorrowingSchemaError(cause: unknown): boolean {
-  if (!cause || typeof cause !== 'object') return false
-  const record = cause as { code?: unknown; message?: unknown }
-  const code = typeof record.code === 'string' ? record.code : ''
-  const message = typeof record.message === 'string' ? record.message : ''
-  return (
-    code === 'PGRST205' ||
-    code === '42P01' ||
-    code === '42703' ||
-    /schema cache|does not exist|could not find the/i.test(message)
-  )
-}
+type BorrowingRequestPage = { rows: BorrowingRequestRow[]; count: number }
 
 interface BorrowingRequestRow {
   id: string
@@ -124,9 +140,37 @@ const STATUS_LABELS: Record<RequestStatus, string> = {
   cancelled: 'Đã hủy',
 }
 
+const EMPTY_FORM_VALUES: BorrowingFormValues = {
+  title: '',
+  author: '',
+  isbn: '',
+  description: '',
+  desiredStartDate: '',
+  durationDays: '',
+  expectedReturnDate: '',
+  pickupArea: '',
+  notes: '',
+}
+
+function toFormValues(request: BorrowingRequestRow): BorrowingFormValues {
+  return {
+    title: request.title,
+    author: request.author ?? '',
+    isbn: request.isbn ?? '',
+    description: request.description ?? '',
+    desiredStartDate: request.desired_start_date ?? '',
+    durationDays: request.duration_days ? String(request.duration_days) : '',
+    expectedReturnDate: request.expected_return_date ?? '',
+    pickupArea: request.pickup_area ?? '',
+    notes: request.notes ?? '',
+  }
+}
+
 export function BorrowingPage() {
   const { user } = useAuth()
   const { showToast } = useToast()
+  const navigate = useNavigate()
+  const isLocalMode = getAdapterMode() === 'local'
   const supabase = getSupabaseClient()
   const [tab, setTab] = useState<'discover' | 'mine' | 'loans'>('discover')
   const [query, setQuery] = useState('')
@@ -134,7 +178,7 @@ export function BorrowingPage() {
   const [statusFilter, setStatusFilter] = useState<RequestStatusFilter>('open')
   const [requestPage, setRequestPage] = useState(0)
   const [requestCount, setRequestCount] = useState(0)
-  const [requestError, setRequestError] = useState(false)
+  const [requestError, setRequestError] = useState<string | null>(null)
   const [requests, setRequests] = useState<BorrowingRequestRow[]>([])
   const [requesters, setRequesters] = useState<Record<string, string>>({})
   const [targetBookOwners, setTargetBookOwners] = useState<Record<string, string>>({})
@@ -146,17 +190,34 @@ export function BorrowingPage() {
   const [loanTitles, setLoanTitles] = useState<Record<string, string>>({})
   const [loanExtensions, setLoanExtensions] = useState<LoanExtensionRow[]>([])
   const [notifications, setNotifications] = useState<BorrowingNotificationRow[]>([])
-  const [loading, setLoading] = useState(Boolean(supabase))
+  const [loading, setLoading] = useState(Boolean(supabase) || isLocalMode)
   const [loadingBooks, setLoadingBooks] = useState(false)
   const [availableBooks, setAvailableBooks] = useState<AvailableBookRow[]>([])
   const [offerTarget, setOfferTarget] = useState<BorrowingRequestRow | null>(null)
+  const [offerBookId, setOfferBookId] = useState('')
+  const [offerStartDate, setOfferStartDate] = useState(() => getTodayVietnamDateKey())
+  const [offerEndDate, setOfferEndDate] = useState('')
+  const [offerMessage, setOfferMessage] = useState('')
+  const [offerErrors, setOfferErrors] = useState<Partial<Record<'book_id' | 'offered_start_date' | 'offered_end_date' | 'message', string>>>({})
+  const [offerSubmitError, setOfferSubmitError] = useState<string | null>(null)
   const [loansLoaded, setLoansLoaded] = useState(false)
-  const [loanLoadError, setLoanLoadError] = useState(false)
+  const [loanLoadError, setLoanLoadError] = useState<string | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
+  const [createValues, setCreateValues] = useState<BorrowingFormValues>(EMPTY_FORM_VALUES)
+  const [createCoverFile, setCreateCoverFile] = useState<File | null>(null)
+  const [createAutoReturn, setCreateAutoReturn] = useState(true)
+  const [createErrors, setCreateErrors] = useState<Partial<Record<BorrowingFieldKey, string>>>({})
+  const [createSubmitError, setCreateSubmitError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [offerSaving, setOfferSaving] = useState(false)
+  const [busyActionId, setBusyActionId] = useState<string | null>(null)
   const [refreshKey, setRefreshKey] = useState(0)
   const [editTarget, setEditTarget] = useState<BorrowingRequestRow | null>(null)
+  const [editValues, setEditValues] = useState<BorrowingFormValues>(EMPTY_FORM_VALUES)
+  const [editErrors, setEditErrors] = useState<Partial<Record<BorrowingFieldKey, string>>>({})
+  const [editSubmitError, setEditSubmitError] = useState<string | null>(null)
+  const actionLockRef = useRef(false)
+  const createFileInputRef = useRef<HTMLInputElement>(null)
   const requestCache = useRef(new Map<string, BorrowingRequestPage>())
   const requestInFlight = useRef(new Map<string, Promise<BorrowingRequestPage>>())
 
@@ -166,22 +227,57 @@ export function BorrowingPage() {
   }, [query])
 
   useEffect(() => {
-    if (!supabase || !user || tab === 'loans') return
+    if (!user || tab === 'loans') return
 
     let cancelled = false
+    if (isLocalMode) {
+      queueMicrotask(() => {
+        if (cancelled) return
+        const all = localBorrowingStore.getRequests()
+        const term = normalizeBookSearch(debouncedQuery.trim())
+        const filtered = all.filter((req) => {
+          if (statusFilter === 'open' && !['searching', 'has_offer'].includes(req.status)) return false
+          if (statusFilter !== 'open' && statusFilter !== 'all' && req.status !== statusFilter) return false
+          if (tab === 'mine' && req.requester_id !== user.id) return false
+          if (!term) return true
+          return normalizeBookSearch(`${req.title} ${req.author ?? ''}`).includes(term)
+        })
+        const start = requestPage * REQUEST_PAGE_SIZE
+        setRequests(filtered.slice(start, start + REQUEST_PAGE_SIZE))
+        setRequestCount(filtered.length)
+        setRequestError(null)
+        setLoading(false)
+      })
+      return () => { cancelled = true }
+    }
+
+    if (!supabase) {
+      queueMicrotask(() => {
+        if (cancelled) return
+        setLoading(false)
+        setRequestError('Tính năng tìm mượn sách hiện chưa được cấu hình kết nối máy chủ.')
+      })
+      return () => { cancelled = true }
+    }
+
     const term = debouncedQuery.trim()
     const cacheKey = JSON.stringify([user.id, tab, statusFilter, term, requestPage, refreshKey])
     const cachedRequests = requestCache.current.get(cacheKey)
 
     if (cachedRequests) {
-      setRequests(cachedRequests.rows)
-      setRequestCount(cachedRequests.count)
-      setRequestError(false)
-      setLoading(false)
-      return
+      queueMicrotask(() => {
+        if (cancelled) return
+        setRequests(cachedRequests.rows)
+        setRequestCount(cachedRequests.count)
+        setRequestError(null)
+        setLoading(false)
+      })
+      return () => { cancelled = true }
     }
 
-    setLoading(true)
+    queueMicrotask(() => {
+      if (!cancelled) setLoading(true)
+    })
     let request = requestInFlight.current.get(cacheKey)
     if (!request) {
       request = (async () => {
@@ -217,21 +313,15 @@ export function BorrowingPage() {
         }
         setRequests(rows)
         setRequestCount(count)
-        setRequestError(false)
+        setRequestError(null)
       })
       .catch((cause: unknown) => {
         if (cancelled) return
-        if (isMissingBorrowingSchemaError(cause)) {
-          setRequests([])
-          setRequestCount(0)
-          setRequestError(false)
-          return
-        }
         console.error('Unable to load borrowing requests', safeErrorMetadata(cause))
+        const message = userFacingError(cause, 'Chưa thể tải yêu cầu mượn sách. Hãy thử lại nha.')
         setRequests([])
         setRequestCount(0)
-        setRequestError(true)
-        showToast(userFacingError(cause, 'Chưa thể tải yêu cầu mượn sách. Hãy thử lại nha.'), 'error')
+        setRequestError(message)
       })
       .finally(() => {
         if (requestInFlight.current.get(cacheKey) === currentRequest) {
@@ -241,11 +331,26 @@ export function BorrowingPage() {
       })
 
     return () => { cancelled = true }
-  }, [debouncedQuery, refreshKey, requestPage, statusFilter, supabase, tab, user, showToast])
+  }, [debouncedQuery, isLocalMode, refreshKey, requestPage, statusFilter, supabase, tab, user])
 
   useEffect(() => {
-    if (!supabase || requests.length === 0) return
+    if (requests.length === 0) return
     let cancelled = false
+    if (isLocalMode) {
+      queueMicrotask(() => {
+        if (cancelled) return
+        try {
+          const users = JSON.parse(localStorage.getItem('sgn_users') ?? '[]') as Array<{ id: string; fullName: string }>
+          const books = JSON.parse(localStorage.getItem('sgn_books') ?? '[]') as Book[]
+          setRequesters(Object.fromEntries(users.map((entry) => [entry.id, entry.fullName])))
+          setTargetBookOwners(Object.fromEntries(books.map((book) => [book.id, book.ownerId])))
+        } catch {
+          // Ignore malformed local storage
+        }
+      })
+      return () => { cancelled = true }
+    }
+    if (!supabase) return
     const requesterIds = [...new Set(requests.map((request) => request.requester_id))]
     const targetBookIds = [...new Set(requests
       .map((request) => request.target_book_id)
@@ -273,11 +378,36 @@ export function BorrowingPage() {
       }
     })()
     return () => { cancelled = true }
-  }, [requests, supabase])
+  }, [isLocalMode, requests, supabase])
 
   useEffect(() => {
-    if (!supabase || !user) return
+    if (!user) return
     let cancelled = false
+    if (isLocalMode) {
+      queueMicrotask(() => {
+        if (cancelled) return
+        const localRequests = localBorrowingStore.getRequests()
+        const requestMap = Object.fromEntries(
+          localRequests.map((req) => [req.id, { id: req.id, title: req.title, requester_id: req.requester_id }]),
+        )
+        const localOffers = localBorrowingStore.getOffers().filter(
+          (offer) => offer.lender_id === user.id || requestMap[offer.request_id]?.requester_id === user.id,
+        )
+        let bookMap: Record<string, string>
+        try {
+          const books = JSON.parse(localStorage.getItem('sgn_books') ?? '[]') as Book[]
+          bookMap = Object.fromEntries(books.map((book) => [book.id, book.title]))
+        } catch {
+          bookMap = {}
+        }
+        setOffers(localOffers)
+        setOfferBookTitles(bookMap)
+        setOfferRequests(requestMap)
+        setNotifications(localBorrowingStore.getNotifications(user.id))
+      })
+      return () => { cancelled = true }
+    }
+    if (!supabase) return
 
     void (async () => {
       try {
@@ -312,22 +442,39 @@ export function BorrowingPage() {
         }
       } catch (cause) {
         if (cancelled) return
-        if (isMissingBorrowingSchemaError(cause)) {
-          setOffers([])
-          setNotifications([])
-          return
-        }
         console.error('Unable to load borrowing offers and notifications', safeErrorMetadata(cause))
         showToast(userFacingError(cause, 'Chưa thể tải đề nghị và thông báo mượn sách.'), 'error')
       }
     })()
     return () => { cancelled = true }
-  }, [offerLimit, refreshKey, supabase, user, showToast])
+  }, [isLocalMode, offerLimit, refreshKey, supabase, user, showToast])
 
   useEffect(() => {
-    if (!supabase || !user || tab !== 'loans') return
-
+    if (!user || tab !== 'loans') return
     let cancelled = false
+    if (isLocalMode) {
+      queueMicrotask(() => {
+        if (cancelled) return
+        const localLoans = localBorrowingStore.getLoans(user.id)
+        const loanIds = new Set(localLoans.map((loan) => loan.id))
+        const localRequests = localBorrowingStore.getRequests()
+        setLoans(localLoans)
+        setLoanTitles(Object.fromEntries(localRequests.map((req) => [req.id, req.title])))
+        setLoanExtensions(localBorrowingStore.getExtensions(loanIds))
+        setLoansLoaded(true)
+        setLoanLoadError(null)
+      })
+      return () => { cancelled = true }
+    }
+    if (!supabase) {
+      queueMicrotask(() => {
+        if (cancelled) return
+        setLoansLoaded(true)
+        setLoanLoadError('Tính năng quản lý mượn/trả hiện chưa được cấu hình kết nối máy chủ.')
+      })
+      return () => { cancelled = true }
+    }
+
     void (async () => {
       try {
         const [loanResult, extensionResult] = await Promise.all([
@@ -352,24 +499,16 @@ export function BorrowingPage() {
         setLoanTitles(Object.fromEntries((requestResult.data ?? []).map((request) => [request.id, request.title])))
         setLoanExtensions(extensionResult)
         setLoansLoaded(true)
-        setLoanLoadError(false)
+        setLoanLoadError(null)
       } catch (cause) {
         if (cancelled) return
-        if (isMissingBorrowingSchemaError(cause)) {
-          setLoans([])
-          setLoanExtensions([])
-          setLoansLoaded(true)
-          setLoanLoadError(false)
-          return
-        }
         console.error('Unable to load loans and extensions', safeErrorMetadata(cause))
-        showToast(userFacingError(cause, 'Chưa thể tải thông tin mượn/trả. Hãy thử lại nha.'), 'error')
         setLoansLoaded(true)
-        setLoanLoadError(true)
+        setLoanLoadError(userFacingError(cause, 'Chưa thể tải thông tin mượn/trả. Hãy thử lại nha.'))
       }
     })()
     return () => { cancelled = true }
-  }, [refreshKey, supabase, tab, user, showToast])
+  }, [isLocalMode, refreshKey, supabase, tab, user])
 
   const myLoanData = useMemo(() => {
     if (!user) return { borrowed: [] as LoanRow[], lent: [] as LoanRow[], completed: [] as LoanRow[] }
@@ -383,72 +522,159 @@ export function BorrowingPage() {
     }
   }, [loans, user])
 
+  const updateCreateField = (field: keyof BorrowingFormValues, value: string) => {
+    setCreateValues((current) => {
+      const next = { ...current, [field]: value }
+      if (field === 'expectedReturnDate') {
+        setCreateAutoReturn(value.trim() === '')
+      } else if (
+        (field === 'desiredStartDate' || field === 'durationDays') &&
+        createAutoReturn
+      ) {
+        const start = field === 'desiredStartDate' ? value : next.desiredStartDate
+        const dur = field === 'durationDays' ? value : next.durationDays
+        if (parseIsoDateKey(start) && /^\d+$/.test(dur.trim())) {
+          const days = Number(dur.trim())
+          if (days >= 1 && days <= 365) {
+            const computed = addDaysToDateKey(start, days)
+            if (computed) next.expectedReturnDate = computed
+          }
+        }
+      }
+      return next
+    })
+    setCreateErrors((current) => {
+      const next = { ...current }
+      delete next[field === 'desiredStartDate' ? 'desired_start_date' : field === 'durationDays' ? 'duration_days' : field === 'expectedReturnDate' ? 'expected_return_date' : field === 'pickupArea' ? 'pickup_area' : field]
+      if (field === 'desiredStartDate' || field === 'durationDays' || field === 'expectedReturnDate') {
+        delete next.expected_return_date
+        delete next.duration_days
+      }
+      return next
+    })
+    setCreateSubmitError(null)
+  }
+
+  const updateEditField = (field: keyof BorrowingFormValues, value: string) => {
+    setEditValues((current) => ({ ...current, [field]: value }))
+    setEditErrors((current) => {
+      const next = { ...current }
+      delete next[field === 'desiredStartDate' ? 'desired_start_date' : field === 'durationDays' ? 'duration_days' : field === 'expectedReturnDate' ? 'expected_return_date' : field === 'pickupArea' ? 'pickup_area' : field]
+      if (field === 'desiredStartDate' || field === 'durationDays' || field === 'expectedReturnDate') {
+        delete next.expected_return_date
+        delete next.duration_days
+      }
+      return next
+    })
+    setEditSubmitError(null)
+  }
+
   const createRequest = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (saving) return
+    if (saving || actionLockRef.current) return
     if (!user) {
       showToast('Bạn cần đăng nhập để đăng yêu cầu mượn.', 'error')
       return
     }
-    if (!supabase) {
-      showToast('Tính năng đăng yêu cầu mượn hiện chưa sẵn sàng.', 'error')
+    const { errors, parsed } = validateBorrowingRequestForm(createValues, {
+      allowPastStart: false,
+      coverFile: createCoverFile,
+    })
+    if (Object.keys(errors).length > 0) {
+      setCreateErrors(errors)
+      setCreateSubmitError('Vui lòng kiểm tra lại các trường được đánh dấu bên dưới.')
       return
     }
-    const form = new FormData(event.currentTarget)
-    const title = String(form.get('title') ?? '').trim()
-    const desiredStartDate = String(form.get('desired_start_date') ?? '')
-    const expectedReturnDate = String(form.get('expected_return_date') ?? '')
-    if (title.length < 2) {
-      showToast('Tên sách cần có ít nhất 2 ký tự.', 'error')
-      return
-    }
-    if (desiredStartDate && expectedReturnDate && expectedReturnDate < desiredStartDate) {
-      showToast('Ngày dự kiến trả không thể trước ngày muốn bắt đầu.', 'error')
-      return
-    }
+    setCreateErrors({})
+    setCreateSubmitError(null)
+    actionLockRef.current = true
     setSaving(true)
+
+    if (isLocalMode) {
+      try {
+        let coverDataUrl: string | null = null
+        if (createCoverFile) {
+          coverDataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Không thể đọc ảnh bìa.'))
+            reader.onerror = () => reject(reader.error ?? new Error('Không thể đọc ảnh bìa.'))
+            reader.readAsDataURL(createCoverFile)
+          })
+        }
+        localBorrowingStore.createRequest(user.id, {
+          ...parsed,
+          coverImageUrl: coverDataUrl,
+        })
+        setCreateOpen(false)
+        setCreateValues(EMPTY_FORM_VALUES)
+        setCreateCoverFile(null)
+        setCreateAutoReturn(true)
+        if (createFileInputRef.current) createFileInputRef.current.value = ''
+        setTab('mine')
+        setRequestPage(0)
+        setRefreshKey((value) => value + 1)
+        showToast('Đã đăng yêu cầu tìm mượn sách.', 'success')
+      } catch (cause) {
+        const msg = userFacingError(cause, 'Chưa thể đăng yêu cầu. Kiểm tra thông tin và thử lại nha.')
+        setCreateSubmitError(msg)
+        showToast(msg, 'error')
+      } finally {
+        actionLockRef.current = false
+        setSaving(false)
+      }
+      return
+    }
+
+    if (!supabase) {
+      actionLockRef.current = false
+      setSaving(false)
+      setCreateSubmitError('Tính năng đăng yêu cầu mượn hiện chưa sẵn sàng.')
+      return
+    }
+
     let uploadedCoverPath: string | null = null
     try {
-      const selectedCover = form.get('cover_image')
-      const coverFile = selectedCover instanceof File && selectedCover.size > 0 ? selectedCover : null
       let coverImageUrl: string | null = null
-      if (coverFile) {
+      if (createCoverFile) {
         const extensions: Record<string, string> = {
           'image/webp': 'webp',
           'image/jpeg': 'jpg',
           'image/png': 'png',
         }
-        const extension = extensions[coverFile.type]
+        const extension = extensions[createCoverFile.type]
         if (!extension) throw new Error('Ảnh bìa cần ở định dạng JPG, PNG hoặc WebP.')
-        if (coverFile.size > 5 * 1024 * 1024) throw new Error('Ảnh bìa không được vượt quá 5 MB.')
         uploadedCoverPath = `${user.id}/borrowing/${crypto.randomUUID()}.${extension}`
         const { error: uploadError } = await supabase.storage
           .from('book-covers')
-          .upload(uploadedCoverPath, coverFile, {
+          .upload(uploadedCoverPath, createCoverFile, {
             cacheControl: '31536000',
-            contentType: coverFile.type,
+            contentType: createCoverFile.type,
             upsert: false,
           })
-        if (uploadError) throw new Error('Chưa thể tải ảnh bìa lên. Hãy kiểm tra cấu hình kho ảnh rồi thử lại.')
+        if (uploadError) throw uploadError
         coverImageUrl = supabase.storage.from('book-covers').getPublicUrl(uploadedCoverPath).data.publicUrl
       }
 
       const { data: requestId, error } = await supabase.rpc('create_borrowing_request', {
-        p_title: title,
-        p_author: String(form.get('author') ?? ''),
-        p_isbn: String(form.get('isbn') ?? ''),
+        p_title: parsed.title,
+        p_author: parsed.author,
+        p_isbn: parsed.isbn,
         p_cover_image_url: coverImageUrl,
-        p_description: String(form.get('description') ?? ''),
-        p_desired_start_date: String(form.get('desired_start_date') ?? '') || null,
-        p_duration_days: Number(form.get('duration_days')) || null,
-        p_expected_return_date: String(form.get('expected_return_date') ?? '') || null,
-        p_pickup_area: String(form.get('pickup_area') ?? ''),
-        p_notes: String(form.get('notes') ?? ''),
+        p_description: parsed.description,
+        p_desired_start_date: parsed.desiredStartDate,
+        p_duration_days: parsed.durationDays,
+        p_expected_return_date: parsed.expectedReturnDate,
+        p_pickup_area: parsed.pickupArea,
+        p_notes: parsed.notes,
       })
       if (error) throw error
       if (!requestId) throw new Error('Không nhận được mã yêu cầu đã lưu.')
       uploadedCoverPath = null
       setCreateOpen(false)
+      setCreateValues(EMPTY_FORM_VALUES)
+      setCreateCoverFile(null)
+      setCreateAutoReturn(true)
+      if (createFileInputRef.current) createFileInputRef.current.value = ''
       setTab('mine')
       setRequestPage(0)
       setRefreshKey((value) => value + 1)
@@ -459,62 +685,100 @@ export function BorrowingPage() {
         const { error: cleanupError } = await supabase.storage.from('book-covers').remove([uploadedCoverPath])
         if (cleanupError) console.error('Unable to clean up failed borrowing cover upload', safeErrorMetadata(cleanupError))
       }
-      showToast(userFacingError(cause, 'Chưa thể đăng yêu cầu. Kiểm tra thông tin và thử lại nha.'), 'error')
+      const message = userFacingError(cause, 'Chưa thể đăng yêu cầu. Kiểm tra thông tin và thử lại nha.')
+      setCreateSubmitError(message)
+      showToast(message, 'error')
     } finally {
+      actionLockRef.current = false
       setSaving(false)
     }
   }
 
+  const startEditRequest = (request: BorrowingRequestRow) => {
+    setCreateOpen(false)
+    setOfferTarget(null)
+    setEditTarget(request)
+    setEditValues(toFormValues(request))
+    setEditErrors({})
+    setEditSubmitError(null)
+  }
+
   const editRequest = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (saving || !supabase || !editTarget) return
-    const form = new FormData(event.currentTarget)
+    if (saving || actionLockRef.current || !editTarget || !user) return
+    const { errors, parsed } = validateBorrowingRequestForm(editValues, { allowPastStart: true })
+    if (Object.keys(errors).length > 0) {
+      setEditErrors(errors)
+      setEditSubmitError('Vui lòng kiểm tra lại các trường được đánh dấu bên dưới.')
+      return
+    }
+    setEditErrors({})
+    setEditSubmitError(null)
+    actionLockRef.current = true
     setSaving(true)
     try {
-      const { error } = await supabase.rpc('update_borrowing_request', {
-        p_request_id: editTarget.id,
-        p_action: 'edit',
-        p_title: String(form.get('title') ?? ''),
-        p_author: String(form.get('author') ?? ''),
-        p_isbn: String(form.get('isbn') ?? ''),
-        p_description: String(form.get('description') ?? ''),
-        p_desired_start_date: String(form.get('desired_start_date') ?? '') || null,
-        p_duration_days: Number(form.get('duration_days')) || null,
-        p_expected_return_date: String(form.get('expected_return_date') ?? '') || null,
-        p_pickup_area: String(form.get('pickup_area') ?? ''),
-        p_notes: String(form.get('notes') ?? ''),
-      })
-      if (error) throw error
+      if (isLocalMode) {
+        localBorrowingStore.updateRequest(user.id, editTarget.id, 'edit', parsed)
+      } else {
+        if (!supabase) throw new Error('Tính năng sửa yêu cầu hiện chưa sẵn sàng.')
+        const { error } = await supabase.rpc('update_borrowing_request', {
+          p_request_id: editTarget.id,
+          p_action: 'edit',
+          p_title: parsed.title,
+          p_author: parsed.author,
+          p_isbn: parsed.isbn,
+          p_description: parsed.description,
+          p_desired_start_date: parsed.desiredStartDate,
+          p_duration_days: parsed.durationDays,
+          p_expected_return_date: parsed.expectedReturnDate,
+          p_pickup_area: parsed.pickupArea,
+          p_notes: parsed.notes,
+        })
+        if (error) throw error
+      }
       setEditTarget(null)
       setRefreshKey((value) => value + 1)
       showToast('Đã cập nhật yêu cầu tìm mượn.', 'success')
     } catch (cause) {
       console.error('Unable to edit borrowing request', safeErrorMetadata(cause))
-      showToast(userFacingError(cause, 'Chưa thể sửa yêu cầu. Hãy kiểm tra lại thông tin nha.'), 'error')
+      const message = userFacingError(cause, 'Chưa thể sửa yêu cầu. Hãy kiểm tra lại thông tin nha.')
+      setEditSubmitError(message)
+      showToast(message, 'error')
     } finally {
+      actionLockRef.current = false
       setSaving(false)
     }
   }
 
   const manageRequest = async (request: BorrowingRequestRow, action: 'cancel' | 'close' | 'reopen') => {
-    if (!supabase) return
+    if (actionLockRef.current || !user) return
     const confirmation = action === 'cancel'
       ? 'Hủy yêu cầu này? Các đề nghị đang chờ sẽ bị hủy.'
       : action === 'close'
         ? 'Đóng yêu cầu đã hoàn tất?'
         : 'Mở lại yêu cầu này?'
     if (!window.confirm(confirmation)) return
+    actionLockRef.current = true
+    setBusyActionId(request.id)
     try {
-      const { error } = await supabase.rpc('update_borrowing_request', {
-        p_request_id: request.id,
-        p_action: action,
-      })
-      if (error) throw error
+      if (isLocalMode) {
+        localBorrowingStore.updateRequest(user.id, request.id, action)
+      } else {
+        if (!supabase) return
+        const { error } = await supabase.rpc('update_borrowing_request', {
+          p_request_id: request.id,
+          p_action: action,
+        })
+        if (error) throw error
+      }
       setRefreshKey((value) => value + 1)
       showToast(action === 'cancel' ? 'Đã hủy yêu cầu.' : action === 'close' ? 'Đã đóng yêu cầu.' : 'Đã mở lại yêu cầu.', 'success')
     } catch (cause) {
       console.error('Unable to manage borrowing request', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể cập nhật yêu cầu. Trạng thái hiện tại có thể đã thay đổi.'), 'error')
+    } finally {
+      actionLockRef.current = false
+      setBusyActionId(null)
     }
   }
 
@@ -523,14 +787,40 @@ export function BorrowingPage() {
       showToast('Bạn cần đăng nhập để gửi đề nghị cho mượn.', 'error')
       return
     }
-    if (!supabase) {
-      showToast('Tính năng gửi đề nghị cho mượn hiện chưa sẵn sàng.', 'error')
-      return
-    }
+    setCreateOpen(false)
+    setEditTarget(null)
     setOfferTarget(request)
+    setOfferBookId(request.target_book_id ?? '')
+    setOfferStartDate(getTodayVietnamDateKey())
+    setOfferEndDate(request.expected_return_date ?? '')
+    setOfferMessage('')
+    setOfferErrors({})
+    setOfferSubmitError(null)
     setAvailableBooks([])
     setLoadingBooks(true)
     try {
+      if (isLocalMode) {
+        const books = JSON.parse(localStorage.getItem('sgn_books') ?? '[]') as Book[]
+        const mine = books
+          .filter((book) =>
+            book.ownerId === user.id &&
+            book.status === 'available' &&
+            (book.exchangeType === 'share' || book.exchangeType === 'borrow') &&
+            (!request.target_book_id || book.id === request.target_book_id))
+          .map((book) => ({ id: book.id, title: book.title }))
+        setAvailableBooks(mine)
+        if (mine.length === 1) setOfferBookId(mine[0].id)
+        if (mine.length === 0) {
+          showToast('Bạn chưa có sách nào đang sẵn sàng cho mượn.', 'error')
+          setOfferTarget(null)
+        }
+        return
+      }
+      if (!supabase) {
+        showToast('Tính năng gửi đề nghị cho mượn hiện chưa sẵn sàng.', 'error')
+        setOfferTarget(null)
+        return
+      }
       let booksQuery = supabase
         .from('books')
         .select('id,title')
@@ -541,8 +831,10 @@ export function BorrowingPage() {
       if (request.target_book_id) booksQuery = booksQuery.eq('id', request.target_book_id)
       const { data, error } = await booksQuery
       if (error) throw error
-      setAvailableBooks((data ?? []) as AvailableBookRow[])
-      if (!data?.length) {
+      const rows = (data ?? []) as AvailableBookRow[]
+      setAvailableBooks(rows)
+      if (rows.length === 1) setOfferBookId(rows[0].id)
+      if (!rows.length) {
         showToast('Bạn chưa có sách nào đang sẵn sàng cho mượn.', 'error')
         setOfferTarget(null)
       }
@@ -557,107 +849,165 @@ export function BorrowingPage() {
 
   const submitOffer = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (offerSaving || !offerTarget) return
-    if (!supabase) {
-      showToast('Tính năng gửi đề nghị hiện chưa sẵn sàng.', 'error')
+    if (offerSaving || actionLockRef.current || !offerTarget || !user) return
+    const errors = validateBorrowingOfferForm({
+      bookId: offerBookId,
+      startDate: offerStartDate,
+      endDate: offerEndDate,
+      message: offerMessage,
+    })
+    if (Object.keys(errors).length > 0) {
+      setOfferErrors(errors)
+      setOfferSubmitError('Vui lòng kiểm tra lại thông tin đề nghị.')
       return
     }
-    const form = new FormData(event.currentTarget)
-    const startDate = String(form.get('offered_start_date') ?? '')
-    const endDate = String(form.get('offered_end_date') ?? '')
-    if (!form.get('book_id') || !startDate || !endDate || endDate < startDate) {
-      showToast('Chọn sách và khoảng thời gian cho mượn hợp lệ.', 'error')
-      return
-    }
+    setOfferErrors({})
+    setOfferSubmitError(null)
+    actionLockRef.current = true
     setOfferSaving(true)
     try {
-      const { data: offerId, error } = await supabase.rpc('create_borrowing_offer_for_book', {
-        p_request_id: offerTarget.id,
-        p_book_id: String(form.get('book_id')),
-        p_message: String(form.get('message') ?? ''),
-        p_start_date: startDate,
-        p_end_date: endDate,
-      })
-      if (error) throw error
-      if (!offerId) throw new Error('Không nhận được mã đề nghị đã lưu.')
+      if (isLocalMode) {
+        localBorrowingStore.createOffer(user.id, offerTarget.id, offerBookId, offerMessage, offerStartDate, offerEndDate)
+      } else {
+        if (!supabase) throw new Error('Tính năng gửi đề nghị hiện chưa sẵn sàng.')
+        const { data: offerId, error } = await supabase.rpc('create_borrowing_offer_for_book', {
+          p_request_id: offerTarget.id,
+          p_book_id: offerBookId,
+          p_message: offerMessage,
+          p_start_date: offerStartDate,
+          p_end_date: offerEndDate,
+        })
+        if (error) throw error
+        if (!offerId) throw new Error('Không nhận được mã đề nghị đã lưu.')
+      }
       setOfferTarget(null)
       setRefreshKey((value) => value + 1)
       showToast('Đã gửi đề nghị cho mượn.', 'success')
     } catch (cause) {
       console.error('Unable to create lending offer', safeErrorMetadata(cause))
-      showToast(userFacingError(cause, 'Chưa thể gửi đề nghị. Sách có thể đã được cho mượn hoặc yêu cầu đã đóng.'), 'error')
+      const message = userFacingError(cause, 'Chưa thể gửi đề nghị. Sách có thể đã được cho mượn hoặc yêu cầu đã đóng.')
+      setOfferSubmitError(message)
+      showToast(message, 'error')
     } finally {
+      actionLockRef.current = false
       setOfferSaving(false)
     }
   }
 
   const acceptOffer = async (offerId: string) => {
-    if (!supabase) return
+    if (actionLockRef.current || !user) return
+    actionLockRef.current = true
+    setBusyActionId(offerId)
     try {
-      const { data: loanId, error } = await supabase.rpc('accept_borrowing_offer', { p_offer_id: offerId })
-      if (error) throw error
-      if (!loanId) throw new Error('Không nhận được mã phiếu mượn đã tạo.')
+      if (isLocalMode) {
+        localBorrowingStore.acceptOffer(user.id, offerId)
+      } else {
+        if (!supabase) return
+        const { data: loanId, error } = await supabase.rpc('accept_borrowing_offer', { p_offer_id: offerId })
+        if (error) throw error
+        if (!loanId) throw new Error('Không nhận được mã phiếu mượn đã tạo.')
+      }
       setTab('loans')
       setRefreshKey((value) => value + 1)
       showToast('Đã xác nhận đề nghị và tạo phiếu mượn.', 'success')
     } catch (cause) {
       console.error('Unable to accept borrowing offer', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể xác nhận đề nghị này.'), 'error')
+    } finally {
+      actionLockRef.current = false
+      setBusyActionId(null)
     }
   }
 
   const respondOffer = async (offerId: string, action: 'reject' | 'withdraw') => {
-    if (!supabase) return
+    if (actionLockRef.current || !user) return
     if (!window.confirm(action === 'withdraw' ? 'Rút đề nghị cho mượn này?' : 'Từ chối đề nghị cho mượn này?')) return
+    actionLockRef.current = true
+    setBusyActionId(offerId)
     try {
-      const { error } = await supabase.rpc('respond_borrowing_offer', {
-        p_offer_id: offerId,
-        p_action: action,
-      })
-      if (error) throw error
+      if (isLocalMode) {
+        localBorrowingStore.respondOffer(user.id, offerId, action)
+      } else {
+        if (!supabase) return
+        const { error } = await supabase.rpc('respond_borrowing_offer', {
+          p_offer_id: offerId,
+          p_action: action,
+        })
+        if (error) throw error
+      }
       setRefreshKey((value) => value + 1)
       showToast(action === 'withdraw' ? 'Đã rút đề nghị cho mượn.' : 'Đã từ chối đề nghị cho mượn.', 'success')
     } catch (cause) {
       console.error('Unable to respond to borrowing offer', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể cập nhật đề nghị.'), 'error')
+    } finally {
+      actionLockRef.current = false
+      setBusyActionId(null)
     }
   }
 
   const markReturned = async (loanId: string) => {
-    if (!supabase) return
+    if (actionLockRef.current || !user) return
+    actionLockRef.current = true
+    setBusyActionId(loanId)
     try {
-      const { error } = await supabase.rpc('mark_loan_returned', { p_loan_id: loanId })
-      if (error) throw error
+      if (isLocalMode) {
+        localBorrowingStore.markReturned(user.id, loanId)
+      } else {
+        if (!supabase) return
+        const { error } = await supabase.rpc('mark_loan_returned', { p_loan_id: loanId })
+        if (error) throw error
+      }
       setRefreshKey((value) => value + 1)
       showToast('Đã đánh dấu trả sách, chờ người cho mượn xác nhận.', 'success')
     } catch (cause) {
       console.error('Unable to mark loan returned', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể cập nhật trạng thái trả sách.'), 'error')
+    } finally {
+      actionLockRef.current = false
+      setBusyActionId(null)
     }
   }
 
   const confirmReturn = async (loanId: string) => {
-    if (!supabase) return
+    if (actionLockRef.current || !user) return
+    actionLockRef.current = true
+    setBusyActionId(loanId)
     try {
-      const { error } = await supabase.rpc('confirm_loan_return', { p_loan_id: loanId })
-      if (error) throw error
+      if (isLocalMode) {
+        localBorrowingStore.confirmReturn(user.id, loanId)
+      } else {
+        if (!supabase) return
+        const { error } = await supabase.rpc('confirm_loan_return', { p_loan_id: loanId })
+        if (error) throw error
+      }
       setRefreshKey((value) => value + 1)
       showToast('Đã xác nhận nhận lại sách.', 'success')
     } catch (cause) {
       console.error('Unable to confirm returned loan', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể xác nhận nhận lại sách.'), 'error')
+    } finally {
+      actionLockRef.current = false
+      setBusyActionId(null)
     }
   }
 
   const requestExtension = async (loanId: string, requestedDate: string, reason: string) => {
-    if (!supabase) return false
+    if (actionLockRef.current || !user) return false
+    actionLockRef.current = true
+    setBusyActionId(loanId)
     try {
-      const { error } = await supabase.rpc('request_loan_extension', {
-        p_loan_id: loanId,
-        p_requested_date: requestedDate,
-        p_reason: reason,
-      })
-      if (error) throw error
+      if (isLocalMode) {
+        localBorrowingStore.requestExtension(user.id, loanId, requestedDate, reason)
+      } else {
+        if (!supabase) return false
+        const { error } = await supabase.rpc('request_loan_extension', {
+          p_loan_id: loanId,
+          p_requested_date: requestedDate,
+          p_reason: reason,
+        })
+        if (error) throw error
+      }
       setRefreshKey((value) => value + 1)
       showToast('Đã gửi yêu cầu gia hạn.', 'success')
       return true
@@ -665,28 +1015,43 @@ export function BorrowingPage() {
       console.error('Unable to request loan extension', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể gửi gia hạn. Ngày mới phải sau ngày hẹn trả hiện tại.'), 'error')
       return false
+    } finally {
+      actionLockRef.current = false
+      setBusyActionId(null)
     }
   }
 
   const respondExtension = async (extensionId: string, accept: boolean) => {
-    if (!supabase) return
+    if (actionLockRef.current || !user) return
+    actionLockRef.current = true
+    setBusyActionId(extensionId)
     try {
-      const { error } = await supabase.rpc('respond_loan_extension', {
-        p_extension_id: extensionId,
-        p_accept: accept,
-      })
-      if (error) throw error
+      if (isLocalMode) {
+        localBorrowingStore.respondExtension(user.id, extensionId, accept)
+      } else {
+        if (!supabase) return
+        const { error } = await supabase.rpc('respond_loan_extension', {
+          p_extension_id: extensionId,
+          p_accept: accept,
+        })
+        if (error) throw error
+      }
       setRefreshKey((value) => value + 1)
       showToast(accept ? 'Đã chấp nhận gia hạn.' : 'Đã từ chối gia hạn.', 'success')
     } catch (cause) {
       console.error('Unable to respond to loan extension', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể cập nhật yêu cầu gia hạn.'), 'error')
+    } finally {
+      actionLockRef.current = false
+      setBusyActionId(null)
     }
   }
 
   const openNotification = async (notification: BorrowingNotificationRow) => {
     if (!user) return
-    if (supabase && !notification.read_at) {
+    if (isLocalMode) {
+      localBorrowingStore.markNotificationRead(user.id, notification.id)
+    } else if (supabase && !notification.read_at) {
       const { data, error } = await supabase
         .from('in_app_notifications')
         .update({ read_at: new Date().toISOString() })
@@ -708,11 +1073,17 @@ export function BorrowingPage() {
           : item,
       ),
     )
-    if (notification.type === 'book_borrow_request') {
-      setTab('discover')
-      setStatusFilter('open')
-      setQuery('')
-      setDebouncedQuery('')
+    if (notification.link && notification.link !== '/app/borrowing' && notification.link.startsWith('/')) {
+      navigate(notification.link)
+      return
+    }
+    if (notification.type === 'book_borrow_request' || notification.type === 'borrowing_offer') {
+      setTab(notification.type === 'book_borrow_request' ? 'discover' : 'loans')
+      if (notification.type === 'book_borrow_request') {
+        setStatusFilter('open')
+        setQuery('')
+        setDebouncedQuery('')
+      }
     } else {
       setTab('loans')
     }
@@ -722,6 +1093,10 @@ export function BorrowingPage() {
 
   if (!user) return null
 
+  const unreadBorrowingNotifications = notifications
+    .filter((notification) => !notification.read_at && BORROWING_NOTIFICATION_TYPES.has(notification.type))
+    .slice(0, 3)
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
@@ -730,17 +1105,17 @@ export function BorrowingPage() {
           <h1 className="mt-2 text-3xl font-black tracking-tight text-text-primary sm:text-4xl">Tìm mượn sách</h1>
           <p className="mt-2 max-w-2xl text-sm leading-relaxed text-text-muted">Đăng yêu cầu, nhận đề nghị cho mượn và theo dõi hạn trả trong Booki.</p>
         </div>
-        <Button onClick={() => setCreateOpen(true)}>
+        <Button onClick={() => { setEditTarget(null); setCreateSubmitError(null); setCreateOpen(true) }}>
           <Send className="h-4 w-4" /> Đăng yêu cầu
         </Button>
       </header>
 
-      {notifications.filter((notification) => !notification.read_at).slice(0, 3).map((notification) => (
+      {unreadBorrowingNotifications.map((notification) => (
         <button
           key={notification.id}
           type="button"
           onClick={() => void openNotification(notification)}
-          className="glass-card w-full rounded-2xl border border-accent-yellow/15 p-4 text-left"
+          className="glass-card w-full rounded-2xl border border-accent-yellow/15 p-4 text-left transition-colors hover:border-accent-yellow/35"
         >
           <p className="text-sm font-bold text-text-primary">{notification.title}</p>
           <p className="mt-1 text-sm text-text-muted">{notification.body}</p>
@@ -748,67 +1123,253 @@ export function BorrowingPage() {
       ))}
 
       {createOpen && (
-        <form onSubmit={(event) => void createRequest(event)} className="glass-card grid gap-3 rounded-2xl p-4 sm:grid-cols-2 sm:p-6">
-          <label className="text-sm font-medium text-text-primary sm:col-span-2">
-            Tên sách <span className="text-accent-rose">*</span>
-            <input name="title" required minLength={2} maxLength={200} className="field-control mt-1.5" placeholder="Ví dụ: Nhà giả kim" />
-          </label>
-          <label className="text-sm text-text-primary">Tác giả<input name="author" maxLength={200} className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary">ISBN<input name="isbn" maxLength={32} className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary sm:col-span-2">
-            Ảnh bìa tham khảo (không bắt buộc)
+        <form noValidate onSubmit={(event) => void createRequest(event)} className="glass-card grid gap-3 rounded-2xl p-4 sm:grid-cols-2 sm:p-6">
+          <div className="flex items-start justify-between gap-3 sm:col-span-2">
+            <div>
+              <h2 className="text-lg font-bold text-text-primary">Đăng yêu cầu tìm mượn</h2>
+              <p className="mt-1 text-xs text-text-muted">Các trường có dấu <span className="text-accent-rose">*</span> là bắt buộc; các thông tin còn lại có thể bỏ trống.</p>
+            </div>
+            <button type="button" onClick={() => setCreateOpen(false)} aria-label="Đóng biểu mẫu đăng yêu cầu" className="rounded-lg p-2 text-text-muted hover:bg-[rgb(var(--color-interactive-surface)/.8)] hover:text-text-primary">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="min-w-0 sm:col-span-2">
+            <label htmlFor="create-title" className="block text-sm font-medium text-text-primary">
+              Tên sách <span className="text-accent-rose">*</span>
+            </label>
+            <input
+              id="create-title"
+              name="title"
+              value={createValues.title}
+              onChange={(event) => updateCreateField('title', event.target.value)}
+              maxLength={200}
+              aria-invalid={Boolean(createErrors.title)}
+              aria-describedby={createErrors.title ? 'create-title-error' : undefined}
+              className="field-control mt-1.5"
+              placeholder="Ví dụ: Nhà giả kim"
+            />
+            {createErrors.title && <p id="create-title-error" role="alert" className="mt-1 text-xs text-accent-rose">{createErrors.title}</p>}
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="create-author" className="block text-sm text-text-primary">Tác giả</label>
+            <input
+              id="create-author"
+              name="author"
+              value={createValues.author}
+              onChange={(event) => updateCreateField('author', event.target.value)}
+              maxLength={200}
+              aria-invalid={Boolean(createErrors.author)}
+              className="field-control mt-1.5"
+            />
+            {createErrors.author && <p role="alert" className="mt-1 text-xs text-accent-rose">{createErrors.author}</p>}
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="create-isbn" className="block text-sm text-text-primary">ISBN</label>
+            <input
+              id="create-isbn"
+              name="isbn"
+              value={createValues.isbn}
+              onChange={(event) => updateCreateField('isbn', event.target.value)}
+              maxLength={32}
+              aria-invalid={Boolean(createErrors.isbn)}
+              className="field-control mt-1.5"
+            />
+            {createErrors.isbn && <p role="alert" className="mt-1 text-xs text-accent-rose">{createErrors.isbn}</p>}
+          </div>
+          <div className="min-w-0 sm:col-span-2">
+            <label htmlFor="create-cover" className="block text-sm text-text-primary">Ảnh bìa tham khảo (không bắt buộc)</label>
             <span className="mt-1.5 flex min-h-11 items-center gap-2 rounded-xl border border-glass/10 bg-[rgb(var(--color-interactive-surface)/.82)] px-3 text-text-muted">
               <ImagePlus className="h-4 w-4 shrink-0 text-accent-yellow" aria-hidden="true" />
-              <input name="cover_image" type="file" accept="image/png,image/jpeg,image/webp" className="min-w-0 flex-1 text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-accent-yellow/10 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-accent-yellow" />
+              <input
+                ref={createFileInputRef}
+                id="create-cover"
+                name="cover_image"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={(event) => {
+                  setCreateCoverFile(event.currentTarget.files?.[0] ?? null)
+                  setCreateErrors((current) => {
+                    const next = { ...current }
+                    delete next.cover_image
+                    return next
+                  })
+                }}
+                className="min-w-0 flex-1 text-xs file:mr-3 file:rounded-lg file:border-0 file:bg-accent-yellow/10 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-accent-yellow"
+              />
             </span>
             <span className="mt-1 block text-xs text-text-muted">JPG, PNG hoặc WebP · tối đa 5 MB</span>
-          </label>
-          <label className="text-sm text-text-primary sm:col-span-2">Mô tả thêm<textarea name="description" rows={3} maxLength={1000} className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary">Ngày muốn bắt đầu<input name="desired_start_date" type="date" className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary">Số ngày dự kiến<input name="duration_days" type="number" min={1} max={365} className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary">Ngày dự kiến trả<input name="expected_return_date" type="date" className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary">Khu vực nhận sách<input name="pickup_area" maxLength={200} className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary sm:col-span-2">Ghi chú thêm<textarea name="notes" rows={2} maxLength={1000} className="field-control mt-1.5" /></label>
+            {createErrors.cover_image && <p role="alert" className="mt-1 text-xs text-accent-rose">{createErrors.cover_image}</p>}
+          </div>
+          <div className="min-w-0 sm:col-span-2">
+            <label htmlFor="create-description" className="block text-sm text-text-primary">Mô tả thêm</label>
+            <textarea
+              id="create-description"
+              name="description"
+              value={createValues.description}
+              onChange={(event) => updateCreateField('description', event.target.value)}
+              rows={3}
+              maxLength={1000}
+              className="field-control mt-1.5"
+            />
+            {createErrors.description && <p role="alert" className="mt-1 text-xs text-accent-rose">{createErrors.description}</p>}
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="create-start-date" className="block text-sm text-text-primary">Ngày muốn bắt đầu</label>
+            <input
+              id="create-start-date"
+              name="desired_start_date"
+              type="date"
+              min={getTodayVietnamDateKey()}
+              value={createValues.desiredStartDate}
+              onChange={(event) => updateCreateField('desiredStartDate', event.target.value)}
+              aria-invalid={Boolean(createErrors.desired_start_date)}
+              className="field-control mt-1.5 w-full min-w-0"
+            />
+            {createErrors.desired_start_date && <p role="alert" className="mt-1 text-xs text-accent-rose">{createErrors.desired_start_date}</p>}
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="create-duration" className="block text-sm text-text-primary">Số ngày dự kiến</label>
+            <input
+              id="create-duration"
+              name="duration_days"
+              type="number"
+              min={1}
+              max={365}
+              step={1}
+              value={createValues.durationDays}
+              onChange={(event) => updateCreateField('durationDays', event.target.value)}
+              aria-invalid={Boolean(createErrors.duration_days)}
+              className="field-control mt-1.5 w-full min-w-0"
+              placeholder="Ví dụ: 14"
+            />
+            {createErrors.duration_days && <p role="alert" className="mt-1 text-xs text-accent-rose">{createErrors.duration_days}</p>}
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="create-return-date" className="block text-sm text-text-primary">Ngày dự kiến trả</label>
+            <input
+              id="create-return-date"
+              name="expected_return_date"
+              type="date"
+              min={createValues.desiredStartDate ? (addDaysToDateKey(createValues.desiredStartDate, 1) ?? getTodayVietnamDateKey()) : getTodayVietnamDateKey()}
+              value={createValues.expectedReturnDate}
+              onChange={(event) => updateCreateField('expectedReturnDate', event.target.value)}
+              aria-invalid={Boolean(createErrors.expected_return_date)}
+              className="field-control mt-1.5 w-full min-w-0"
+            />
+            {createErrors.expected_return_date && <p role="alert" className="mt-1 text-xs text-accent-rose">{createErrors.expected_return_date}</p>}
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="create-pickup" className="block text-sm text-text-primary">Khu vực nhận sách</label>
+            <input
+              id="create-pickup"
+              name="pickup_area"
+              value={createValues.pickupArea}
+              onChange={(event) => updateCreateField('pickupArea', event.target.value)}
+              maxLength={200}
+              className="field-control mt-1.5 w-full min-w-0"
+              placeholder="Ví dụ: Quận 3, TP. HCM"
+            />
+            {createErrors.pickup_area && <p role="alert" className="mt-1 text-xs text-accent-rose">{createErrors.pickup_area}</p>}
+          </div>
+          <div className="min-w-0 sm:col-span-2">
+            <label htmlFor="create-notes" className="block text-sm text-text-primary">Ghi chú thêm</label>
+            <textarea
+              id="create-notes"
+              name="notes"
+              value={createValues.notes}
+              onChange={(event) => updateCreateField('notes', event.target.value)}
+              rows={2}
+              maxLength={1000}
+              className="field-control mt-1.5"
+            />
+            {createErrors.notes && <p role="alert" className="mt-1 text-xs text-accent-rose">{createErrors.notes}</p>}
+          </div>
+          {createSubmitError && (
+            <p role="alert" className="rounded-xl border border-accent-rose/25 bg-accent-rose/10 p-3 text-sm text-accent-rose sm:col-span-2">
+              {createSubmitError}
+            </p>
+          )}
           <div className="flex justify-end gap-2 sm:col-span-2">
-            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>Hủy</Button>
-            <Button type="submit" disabled={saving || !supabase}>{saving ? 'Đang đăng...' : 'Đăng yêu cầu'}</Button>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setCreateOpen(false)}>Hủy</Button>
+            <Button type="submit" disabled={saving || (!supabase && !isLocalMode)}>{saving ? 'Đang đăng...' : 'Đăng yêu cầu'}</Button>
           </div>
         </form>
       )}
 
       {editTarget && (
-        <form onSubmit={(event) => void editRequest(event)} className="glass-card grid gap-3 rounded-2xl border border-accent-yellow/20 p-4 sm:grid-cols-2 sm:p-6">
-          <h2 className="text-lg font-bold text-text-primary sm:col-span-2">Sửa yêu cầu tìm mượn</h2>
-          <label className="text-sm font-medium text-text-primary sm:col-span-2">
-            Tên sách <span className="text-accent-rose">*</span>
+        <form noValidate onSubmit={(event) => void editRequest(event)} className="glass-card grid gap-3 rounded-2xl border border-accent-yellow/20 p-4 sm:grid-cols-2 sm:p-6">
+          <div className="flex items-start justify-between gap-3 sm:col-span-2">
+            <h2 className="text-lg font-bold text-text-primary">Sửa yêu cầu tìm mượn</h2>
+            <button type="button" onClick={() => setEditTarget(null)} aria-label="Đóng biểu mẫu sửa yêu cầu" className="rounded-lg p-2 text-text-muted hover:bg-[rgb(var(--color-interactive-surface)/.8)] hover:text-text-primary">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="min-w-0 sm:col-span-2">
+            <label htmlFor="edit-title" className="block text-sm font-medium text-text-primary">
+              Tên sách <span className="text-accent-rose">*</span>
+            </label>
             <input
+              id="edit-title"
               name="title"
-              required
-              minLength={2}
               maxLength={200}
-              defaultValue={editTarget.title}
+              value={editValues.title}
+              onChange={(event) => updateEditField('title', event.target.value)}
               readOnly={Boolean(editTarget.target_book_id)}
+              aria-invalid={Boolean(editErrors.title)}
               className="field-control mt-1.5"
             />
             {editTarget.target_book_id && <span className="mt-1 block text-xs text-text-muted">Tên sách được gắn với bài đăng cụ thể.</span>}
-          </label>
-          <label className="text-sm text-text-primary">Tác giả<input name="author" maxLength={200} defaultValue={editTarget.author ?? ''} className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary">ISBN<input name="isbn" maxLength={32} defaultValue={editTarget.isbn ?? ''} className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary sm:col-span-2">Mô tả thêm<textarea name="description" rows={3} maxLength={1000} defaultValue={editTarget.description ?? ''} className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary">Ngày muốn bắt đầu<input name="desired_start_date" type="date" defaultValue={editTarget.desired_start_date ?? ''} className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary">Số ngày dự kiến<input name="duration_days" type="number" min={1} max={365} defaultValue={editTarget.duration_days ?? ''} className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary">Ngày dự kiến trả<input name="expected_return_date" type="date" defaultValue={editTarget.expected_return_date ?? ''} className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary">Khu vực nhận sách<input name="pickup_area" maxLength={200} defaultValue={editTarget.pickup_area ?? ''} className="field-control mt-1.5" /></label>
-          <label className="text-sm text-text-primary sm:col-span-2">Ghi chú thêm<textarea name="notes" rows={2} maxLength={1000} defaultValue={editTarget.notes ?? ''} className="field-control mt-1.5" /></label>
+            {editErrors.title && <p role="alert" className="mt-1 text-xs text-accent-rose">{editErrors.title}</p>}
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="edit-author" className="block text-sm text-text-primary">Tác giả</label>
+            <input id="edit-author" name="author" maxLength={200} value={editValues.author} onChange={(event) => updateEditField('author', event.target.value)} className="field-control mt-1.5" />
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="edit-isbn" className="block text-sm text-text-primary">ISBN</label>
+            <input id="edit-isbn" name="isbn" maxLength={32} value={editValues.isbn} onChange={(event) => updateEditField('isbn', event.target.value)} className="field-control mt-1.5" />
+          </div>
+          <div className="min-w-0 sm:col-span-2">
+            <label htmlFor="edit-description" className="block text-sm text-text-primary">Mô tả thêm</label>
+            <textarea id="edit-description" name="description" rows={3} maxLength={1000} value={editValues.description} onChange={(event) => updateEditField('description', event.target.value)} className="field-control mt-1.5" />
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="edit-start-date" className="block text-sm text-text-primary">Ngày muốn bắt đầu</label>
+            <input id="edit-start-date" name="desired_start_date" type="date" value={editValues.desiredStartDate} onChange={(event) => updateEditField('desiredStartDate', event.target.value)} aria-invalid={Boolean(editErrors.desired_start_date)} className="field-control mt-1.5 w-full min-w-0" />
+            {editErrors.desired_start_date && <p role="alert" className="mt-1 text-xs text-accent-rose">{editErrors.desired_start_date}</p>}
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="edit-duration" className="block text-sm text-text-primary">Số ngày dự kiến</label>
+            <input id="edit-duration" name="duration_days" type="number" min={1} max={365} step={1} value={editValues.durationDays} onChange={(event) => updateEditField('durationDays', event.target.value)} aria-invalid={Boolean(editErrors.duration_days)} className="field-control mt-1.5 w-full min-w-0" />
+            {editErrors.duration_days && <p role="alert" className="mt-1 text-xs text-accent-rose">{editErrors.duration_days}</p>}
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="edit-return-date" className="block text-sm text-text-primary">Ngày dự kiến trả</label>
+            <input id="edit-return-date" name="expected_return_date" type="date" value={editValues.expectedReturnDate} onChange={(event) => updateEditField('expectedReturnDate', event.target.value)} aria-invalid={Boolean(editErrors.expected_return_date)} className="field-control mt-1.5 w-full min-w-0" />
+            {editErrors.expected_return_date && <p role="alert" className="mt-1 text-xs text-accent-rose">{editErrors.expected_return_date}</p>}
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="edit-pickup" className="block text-sm text-text-primary">Khu vực nhận sách</label>
+            <input id="edit-pickup" name="pickup_area" maxLength={200} value={editValues.pickupArea} onChange={(event) => updateEditField('pickupArea', event.target.value)} className="field-control mt-1.5 w-full min-w-0" />
+          </div>
+          <div className="min-w-0 sm:col-span-2">
+            <label htmlFor="edit-notes" className="block text-sm text-text-primary">Ghi chú thêm</label>
+            <textarea id="edit-notes" name="notes" rows={2} maxLength={1000} value={editValues.notes} onChange={(event) => updateEditField('notes', event.target.value)} className="field-control mt-1.5" />
+          </div>
+          {editSubmitError && (
+            <p role="alert" className="rounded-xl border border-accent-rose/25 bg-accent-rose/10 p-3 text-sm text-accent-rose sm:col-span-2">
+              {editSubmitError}
+            </p>
+          )}
           <div className="flex justify-end gap-2 sm:col-span-2">
-            <Button type="button" variant="outline" onClick={() => setEditTarget(null)}>Hủy</Button>
+            <Button type="button" variant="outline" disabled={saving} onClick={() => setEditTarget(null)}>Hủy</Button>
             <Button type="submit" disabled={saving}>{saving ? 'Đang lưu...' : 'Lưu thay đổi'}</Button>
           </div>
         </form>
       )}
 
       {offerTarget && (
-        <form onSubmit={(event) => void submitOffer(event)} className="glass-card grid gap-3 rounded-2xl border border-accent-yellow/20 p-4 sm:grid-cols-2 sm:p-6">
+        <form noValidate onSubmit={(event) => void submitOffer(event)} className="glass-card grid gap-3 rounded-2xl border border-accent-yellow/20 p-4 sm:grid-cols-2 sm:p-6">
           <div className="flex items-start justify-between gap-3 sm:col-span-2">
             <div>
               <h2 className="text-lg font-bold text-text-primary">Đề nghị cho mượn sách</h2>
@@ -818,19 +1379,86 @@ export function BorrowingPage() {
               <X className="h-4 w-4" />
             </button>
           </div>
-          <label className="text-sm text-text-primary sm:col-span-2">
-            Cuốn sách bạn sẽ cho mượn
-            <select name="book_id" required disabled={loadingBooks || availableBooks.length === 0} className="field-control mt-1.5 px-3 py-3">
+          <div className="min-w-0 sm:col-span-2">
+            <label htmlFor="offer-book" className="block text-sm text-text-primary">
+              Cuốn sách bạn sẽ cho mượn <span className="text-accent-rose">*</span>
+            </label>
+            <select
+              id="offer-book"
+              name="book_id"
+              value={offerBookId}
+              onChange={(event) => {
+                setOfferBookId(event.target.value)
+                setOfferErrors((current) => ({ ...current, book_id: undefined }))
+              }}
+              disabled={loadingBooks || availableBooks.length === 0}
+              aria-invalid={Boolean(offerErrors.book_id)}
+              className="field-control mt-1.5 px-3 py-3"
+            >
               <option value="">{loadingBooks ? 'Đang tải sách của bạn...' : 'Chọn sách có sẵn'}</option>
               {availableBooks.map((book) => <option key={book.id} value={book.id}>{book.title}</option>)}
             </select>
-          </label>
-          <label className="text-sm text-text-primary">Bắt đầu cho mượn<input name="offered_start_date" type="date" required min={getTodayVietnamDate()} defaultValue={getTodayVietnamDate()} className="field-control mt-1.5 px-3 py-2.5" /></label>
-          <label className="text-sm text-text-primary">Ngày dự kiến nhận lại<input name="offered_end_date" type="date" required min={getTodayVietnamDate()} className="field-control mt-1.5 px-3 py-2.5" /></label>
-          <label className="text-sm text-text-primary sm:col-span-2">Lời nhắn (không bắt buộc)<textarea name="message" rows={2} maxLength={1000} className="field-control mt-1.5 px-3 py-2.5" /></label>
+            {offerErrors.book_id && <p role="alert" className="mt-1 text-xs text-accent-rose">{offerErrors.book_id}</p>}
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="offer-start" className="block text-sm text-text-primary">
+              Bắt đầu cho mượn <span className="text-accent-rose">*</span>
+            </label>
+            <input
+              id="offer-start"
+              name="offered_start_date"
+              type="date"
+              min={getTodayVietnamDateKey()}
+              value={offerStartDate}
+              onChange={(event) => {
+                setOfferStartDate(event.target.value)
+                setOfferErrors((current) => ({ ...current, offered_start_date: undefined, offered_end_date: undefined }))
+              }}
+              aria-invalid={Boolean(offerErrors.offered_start_date)}
+              className="field-control mt-1.5 w-full min-w-0 px-3 py-2.5"
+            />
+            {offerErrors.offered_start_date && <p role="alert" className="mt-1 text-xs text-accent-rose">{offerErrors.offered_start_date}</p>}
+          </div>
+          <div className="min-w-0">
+            <label htmlFor="offer-end" className="block text-sm text-text-primary">
+              Ngày dự kiến nhận lại <span className="text-accent-rose">*</span>
+            </label>
+            <input
+              id="offer-end"
+              name="offered_end_date"
+              type="date"
+              min={offerStartDate || getTodayVietnamDateKey()}
+              value={offerEndDate}
+              onChange={(event) => {
+                setOfferEndDate(event.target.value)
+                setOfferErrors((current) => ({ ...current, offered_end_date: undefined }))
+              }}
+              aria-invalid={Boolean(offerErrors.offered_end_date)}
+              className="field-control mt-1.5 w-full min-w-0 px-3 py-2.5"
+            />
+            {offerErrors.offered_end_date && <p role="alert" className="mt-1 text-xs text-accent-rose">{offerErrors.offered_end_date}</p>}
+          </div>
+          <div className="min-w-0 sm:col-span-2">
+            <label htmlFor="offer-message" className="block text-sm text-text-primary">Lời nhắn (không bắt buộc)</label>
+            <textarea
+              id="offer-message"
+              name="message"
+              rows={2}
+              maxLength={1000}
+              value={offerMessage}
+              onChange={(event) => setOfferMessage(event.target.value)}
+              className="field-control mt-1.5 px-3 py-2.5"
+            />
+            {offerErrors.message && <p role="alert" className="mt-1 text-xs text-accent-rose">{offerErrors.message}</p>}
+          </div>
+          {offerSubmitError && (
+            <p role="alert" className="rounded-xl border border-accent-rose/25 bg-accent-rose/10 p-3 text-sm text-accent-rose sm:col-span-2">
+              {offerSubmitError}
+            </p>
+          )}
           <div className="flex justify-end gap-2 sm:col-span-2">
-            <Button type="button" variant="outline" onClick={() => setOfferTarget(null)}>Hủy</Button>
-            <Button type="submit" disabled={offerSaving || loadingBooks || availableBooks.length === 0 || !supabase}>
+            <Button type="button" variant="outline" disabled={offerSaving} onClick={() => setOfferTarget(null)}>Hủy</Button>
+            <Button type="submit" disabled={offerSaving || loadingBooks || availableBooks.length === 0 || (!supabase && !isLocalMode)}>
               {offerSaving ? 'Đang gửi…' : 'Gửi đề nghị'}
             </Button>
           </div>
@@ -847,34 +1475,34 @@ export function BorrowingPage() {
 
       {tab !== 'loans' && (
         <div className="flex flex-col gap-2 sm:flex-row">
-          <label className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
-            <input aria-label="Tìm theo tên sách hoặc tác giả" value={query} onChange={(event) => { setQuery(event.target.value); setRequestPage(0) }} className="field-control pl-9" placeholder="Tìm theo tên sách hoặc tác giả" />
+          <label className="relative block flex-1">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
+            <input aria-label="Tìm theo tên sách hoặc tác giả" value={query} onChange={(event) => { setQuery(event.target.value); setRequestPage(0) }} className="field-control py-2.5 pl-10 pr-4 text-sm" placeholder="Tìm theo tên sách hoặc tác giả" />
           </label>
-            <BookiSelect
-              ariaLabel="Lọc trạng thái yêu cầu mượn"
-              value={statusFilter}
-              onChange={(value) => { setStatusFilter(value as RequestStatusFilter); setRequestPage(0) }}
-              className="sm:w-52"
-              options={[
-                { value: 'open', label: 'Đang mở' },
-                { value: 'all', label: 'Tất cả trạng thái' },
-                { value: 'searching', label: 'Đang tìm mượn' },
-                { value: 'has_offer', label: 'Đã có đề nghị' },
-                { value: 'confirmed', label: 'Đang mượn sách' },
-                { value: 'fulfilled', label: 'Đã tìm được sách' },
-                { value: 'closed', label: 'Đã đóng' },
-                { value: 'expired', label: 'Đã hết hạn' },
-                { value: 'cancelled', label: 'Đã hủy' },
-              ]}
-            />
+          <BookiSelect
+            ariaLabel="Lọc trạng thái yêu cầu mượn"
+            value={statusFilter}
+            onChange={(value) => { setStatusFilter(value as RequestStatusFilter); setRequestPage(0) }}
+            className="sm:w-52"
+            options={[
+              { value: 'open', label: 'Đang mở' },
+              { value: 'all', label: 'Tất cả trạng thái' },
+              { value: 'searching', label: 'Đang tìm mượn' },
+              { value: 'has_offer', label: 'Đã có đề nghị' },
+              { value: 'confirmed', label: 'Đang mượn sách' },
+              { value: 'fulfilled', label: 'Đã tìm được sách' },
+              { value: 'closed', label: 'Đã đóng' },
+              { value: 'expired', label: 'Đã hết hạn' },
+              { value: 'cancelled', label: 'Đã hủy' },
+            ]}
+          />
         </div>
       )}
 
-      {tab === 'loans' ? !loansLoaded && supabase ? (
+      {tab === 'loans' ? !loansLoaded && (supabase || isLocalMode) ? (
         <div className="grid gap-3 sm:grid-cols-2">{[0, 1, 2, 3].map((item) => <div key={item} className="glass-card h-48 animate-pulse rounded-2xl" />)}</div>
       ) : loanLoadError ? (
-        <EmptyState title="Chưa thể tải dữ liệu mượn/trả" description="Các phiếu mượn và đề nghị chưa được cập nhật. Hãy thử tải lại." actionLabel="Thử lại" onAction={() => { setLoansLoaded(false); setRefreshKey((value) => value + 1) }} />
+        <EmptyState title="Chưa thể tải dữ liệu mượn/trả" description={loanLoadError} actionLabel="Thử lại" onAction={() => { setLoansLoaded(false); setLoanLoadError(null); setRefreshKey((value) => value + 1) }} />
       ) : (
         <LoanDashboard
           borrowed={myLoanData.borrowed}
@@ -887,6 +1515,7 @@ export function BorrowingPage() {
           offerRequests={offerRequests}
           currentUserId={user.id}
           offerLimit={offerLimit}
+          busyId={busyActionId}
           onLoadMoreOffers={() => setOfferLimit((limit) => limit + 50)}
           onAcceptOffer={(id) => void acceptOffer(id)}
           onRespondOffer={(id, action) => void respondOffer(id, action)}
@@ -898,126 +1527,170 @@ export function BorrowingPage() {
       ) : loading ? (
         <div className="grid gap-3 sm:grid-cols-2">{[0, 1, 2, 3].map((item) => <div key={item} className="glass-card h-48 animate-pulse rounded-2xl" />)}</div>
       ) : requestError ? (
-        <EmptyState title="Chưa thể tải danh sách" description="Kiểm tra kết nối rồi thử tải lại các yêu cầu mượn." actionLabel="Thử lại" onAction={() => setRefreshKey((value) => value + 1)} />
+        <EmptyState title="Chưa thể tải danh sách" description={requestError} actionLabel="Thử lại" onAction={() => setRefreshKey((value) => value + 1)} />
       ) : requests.length === 0 ? (
-        <EmptyState title="Chưa có yêu cầu phù hợp" description="Thử từ khóa hoặc trạng thái khác, hoặc đăng một yêu cầu của riêng bạn." actionLabel={supabase ? 'Đăng yêu cầu' : undefined} onAction={supabase ? () => setCreateOpen(true) : undefined} />
+        <EmptyState title="Chưa có yêu cầu phù hợp" description="Thử từ khóa hoặc trạng thái khác, hoặc đăng một yêu cầu của riêng bạn." actionLabel={supabase || isLocalMode ? 'Đăng yêu cầu' : undefined} onAction={supabase || isLocalMode ? () => setCreateOpen(true) : undefined} />
       ) : (
         <>
-        <p className="text-xs text-text-muted" aria-live="polite">
-          {requestCount} yêu cầu · Trang {requestPage + 1} / {Math.max(1, Math.ceil(requestCount / REQUEST_PAGE_SIZE))}
-        </p>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {requests.map((request) => {
-            const own = request.requester_id === user.id
-            const canOffer = !request.target_book_id || targetBookOwners[request.target_book_id] === user.id
-            const requestOffers = offers.filter((offer) => offer.request_id === request.id)
-            return (
-              <article key={request.id} className="glass-card rounded-2xl p-4 sm:p-5">
-                {request.cover_image_url && (
-                  <img src={request.cover_image_url} alt={`Ảnh bìa tham khảo cho ${request.title}`} loading="lazy" className="mb-3 h-40 w-full rounded-xl bg-[rgb(var(--color-interactive-surface)/.7)] object-contain" />
-                )}
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h2 className="font-bold text-text-primary">{request.title}</h2>
-                    {request.target_book_id && (
-                      <Link
-                        to={`/app/books/${encodeURIComponent(request.target_book_id)}`}
-                        className="mt-1 inline-flex text-xs font-medium text-accent-yellow hover:underline"
-                      >
-                        Yêu cầu cho cuốn sách cụ thể · Xem sách
-                      </Link>
-                    )}
-                    {request.author && <p className="mt-1 text-sm text-text-muted">{request.author}</p>}
-                  </div>
-                  <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${requestStatusClass(request.status)}`}>{STATUS_LABELS[request.status]}</span>
-                </div>
-                <p className="mt-2 text-xs text-text-muted">Người yêu cầu: <span className="font-medium text-text-primary">{requesters[request.requester_id] ?? 'Thành viên BOOKI'}</span></p>
-                {request.description && <p className="mt-3 line-clamp-3 text-sm leading-relaxed text-text-muted">{request.description}</p>}
-                {(request.notes || request.isbn || request.desired_start_date || request.duration_days) && (
-                  <details className="mt-3 rounded-xl bg-[rgb(var(--color-interactive-surface)/.55)] px-3 py-2 text-sm text-text-muted">
-                    <summary className="cursor-pointer font-semibold text-text-primary">Chi tiết yêu cầu</summary>
-                    <div className="mt-2 space-y-1 text-xs">
-                      {request.isbn && <p>ISBN: {request.isbn}</p>}
-                      {request.desired_start_date && <p>Muốn bắt đầu: {formatDate(request.desired_start_date)}</p>}
-                      {request.duration_days && <p>Thời gian mượn dự kiến: {request.duration_days} ngày</p>}
-                      {request.notes && <p>Ghi chú: {request.notes}</p>}
-                    </div>
-                  </details>
-                )}
-                <div className="mt-3 flex flex-wrap gap-2 text-xs text-text-muted">
-                  {request.pickup_area && <span className="rounded-lg bg-[rgb(var(--color-interactive-surface)/.7)] px-2 py-1">{request.pickup_area}</span>}
-                  {request.expected_return_date && <span className="inline-flex items-center gap-1 rounded-lg bg-[rgb(var(--color-interactive-surface)/.7)] px-2 py-1"><CalendarDays className="h-3 w-3" />Trả trước {formatDate(request.expected_return_date)}</span>}
-                  <span className="rounded-lg bg-[rgb(var(--color-interactive-surface)/.7)] px-2 py-1">Cập nhật {formatDate(request.updated_at ?? request.created_at)}</span>
-                </div>
-                {own && requestOffers.length > 0 && (
-                  <div className="mt-4 space-y-2 border-t border-glass/10 pt-3">
-                    {requestOffers.map((offer) => (
-                      <div key={offer.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-glass/10 p-3">
-                        <p className="text-sm text-text-muted">
-                          <span className="font-semibold text-text-primary">{offer.book_id ? offerBookTitles[offer.book_id] ?? 'Sách đã đề nghị' : 'Đề nghị cũ chưa gắn sách'}</span>
-                          {offer.message && <><br />{offer.message}</>}<br />
-                          <span className="text-xs">{formatDate(offer.offered_start_date)} → {formatDate(offer.offered_end_date)} · {offerStatusLabel(offer.status)}</span>
-                        </p>
-                        {offer.status === 'pending' && (
-                          <div className="flex gap-2">
-                              {offer.book_id
-                                ? <Button size="sm" onClick={() => void acceptOffer(offer.id)}>Chấp nhận</Button>
-                                : <span className="self-center text-xs text-accent-yellow">Đề nghị cũ chưa ghi rõ cuốn sách; không thể chấp nhận</span>}
-                            <Button size="sm" variant="outline" onClick={() => void respondOffer(offer.id, 'reject')}>Từ chối</Button>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {own && (
-                  <div className="mt-4 flex flex-wrap gap-2 border-t border-glass/10 pt-3">
-                    {['searching', 'has_offer'].includes(request.status) && (
-                      <Button size="sm" variant="outline" onClick={() => setEditTarget(request)}>Sửa yêu cầu</Button>
-                    )}
-                    {['searching', 'has_offer'].includes(request.status) && (
-                      <Button size="sm" variant="outline" onClick={() => void manageRequest(request, 'cancel')}>Hủy yêu cầu</Button>
-                    )}
-                    {request.status === 'fulfilled' && (
-                      <Button size="sm" variant="outline" onClick={() => void manageRequest(request, 'close')}>Đóng yêu cầu</Button>
-                    )}
-                    {['cancelled', 'closed', 'expired'].includes(request.status) && (
-                      <Button size="sm" variant="outline" onClick={() => void manageRequest(request, 'reopen')}>Mở lại</Button>
-                    )}
-                  </div>
-                )}
-                {!own && (
-                  (() => {
-                    const ownOffer = offers.find((offer) => offer.request_id === request.id && offer.lender_id === user.id)
-                    return ownOffer && ['pending', 'accepted'].includes(ownOffer.status) ? (
-                      <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-glass/10 pt-3">
-                        <span className="text-xs text-text-muted">
-                          Đề nghị của bạn: {offerStatusLabel(ownOffer.status)}
-                          {ownOffer.book_id ? ` · ${offerBookTitles[ownOffer.book_id] ?? 'Sách đã đề nghị'}` : ''}
-                        </span>
-                        {ownOffer.status === 'pending' && (
-                          <Button size="sm" variant="outline" onClick={() => void respondOffer(ownOffer.id, 'withdraw')}>Rút đề nghị</Button>
-                        )}
-                      </div>
-                    ) : ['searching', 'has_offer'].includes(request.status) && canOffer ? (
-                      <Button type="button" size="sm" className="mt-4" disabled={!supabase} onClick={() => void offerToLend(request)}>
-                        <HandHeart className="h-4 w-4" /> Tôi có thể cho mượn
-                      </Button>
-                    ) : null
-                  })()
-                )}
-              </article>
-            )
-          })}
-        </div>
-        <div className="flex items-center justify-center gap-3">
-          <Button type="button" size="sm" variant="outline" disabled={requestPage === 0 || loading} onClick={() => setRequestPage((page) => page - 1)}>Trước</Button>
-          <span className="text-xs text-text-muted">{requestPage + 1} / {Math.max(1, Math.ceil(requestCount / REQUEST_PAGE_SIZE))}</span>
-          <Button type="button" size="sm" variant="outline" disabled={(requestPage + 1) * REQUEST_PAGE_SIZE >= requestCount || loading} onClick={() => setRequestPage((page) => page + 1)}>Tiếp</Button>
-        </div>
+          <p className="text-xs text-text-muted" aria-live="polite">
+            {requestCount} yêu cầu · Trang {requestPage + 1} / {Math.max(1, Math.ceil(requestCount / REQUEST_PAGE_SIZE))}
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {requests.map((request) => (
+              <BorrowingRequestCard
+                key={request.id}
+                request={request}
+                currentUserId={user.id}
+                requesterName={requesters[request.requester_id] ?? 'Thành viên BOOKI'}
+                canOffer={!request.target_book_id || targetBookOwners[request.target_book_id] === user.id}
+                offers={offers}
+                offerBookTitles={offerBookTitles}
+                busyActionId={busyActionId}
+                canUseAction={Boolean(supabase || isLocalMode)}
+                onAcceptOffer={(id) => void acceptOffer(id)}
+                onRespondOffer={(id, action) => void respondOffer(id, action)}
+                onEdit={() => startEditRequest(request)}
+                onManage={(action) => void manageRequest(request, action)}
+                onOfferToLend={() => void offerToLend(request)}
+              />
+            ))}
+          </div>
+          <div className="flex items-center justify-center gap-3">
+            <Button type="button" size="sm" variant="outline" disabled={requestPage === 0 || loading} onClick={() => setRequestPage((page) => page - 1)}>Trước</Button>
+            <span className="text-xs text-text-muted">{requestPage + 1} / {Math.max(1, Math.ceil(requestCount / REQUEST_PAGE_SIZE))}</span>
+            <Button type="button" size="sm" variant="outline" disabled={(requestPage + 1) * REQUEST_PAGE_SIZE >= requestCount || loading} onClick={() => setRequestPage((page) => page + 1)}>Tiếp</Button>
+          </div>
         </>
       )}
     </div>
+  )
+}
+
+function BorrowingRequestCard({
+  request,
+  currentUserId,
+  requesterName,
+  canOffer,
+  offers,
+  offerBookTitles,
+  busyActionId,
+  canUseAction,
+  onAcceptOffer,
+  onRespondOffer,
+  onEdit,
+  onManage,
+  onOfferToLend,
+}: {
+  request: BorrowingRequestRow
+  currentUserId: string
+  requesterName: string
+  canOffer: boolean
+  offers: BorrowingOfferRow[]
+  offerBookTitles: Record<string, string>
+  busyActionId: string | null
+  canUseAction: boolean
+  onAcceptOffer: (offerId: string) => void
+  onRespondOffer: (offerId: string, action: 'reject' | 'withdraw') => void
+  onEdit: () => void
+  onManage: (action: 'cancel' | 'close' | 'reopen') => void
+  onOfferToLend: () => void
+}) {
+  const own = request.requester_id === currentUserId
+  const requestOffers = offers.filter((offer) => offer.request_id === request.id)
+  const ownOffer = !own ? offers.find((offer) => offer.request_id === request.id && offer.lender_id === currentUserId) : undefined
+  return (
+    <article className="glass-card rounded-2xl p-4 sm:p-5">
+      {request.cover_image_url && (
+        <img src={request.cover_image_url} alt={`Ảnh bìa tham khảo cho ${request.title}`} loading="lazy" className="mb-3 h-40 w-full rounded-xl bg-[rgb(var(--color-interactive-surface)/.7)] object-contain" />
+      )}
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="font-bold text-text-primary">{request.title}</h2>
+          {request.target_book_id && (
+            <Link
+              to={`/app/books/${encodeURIComponent(request.target_book_id)}`}
+              className="mt-1 inline-flex text-xs font-medium text-accent-yellow hover:underline"
+            >
+              Yêu cầu cho cuốn sách cụ thể · Xem sách
+            </Link>
+          )}
+          {request.author && <p className="mt-1 text-sm text-text-muted">{request.author}</p>}
+        </div>
+        <span className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-semibold ${requestStatusClass(request.status)}`}>{STATUS_LABELS[request.status]}</span>
+      </div>
+      <p className="mt-2 text-xs text-text-muted">Người yêu cầu: <span className="font-medium text-text-primary">{requesterName}</span></p>
+      {request.description && <p className="mt-3 line-clamp-3 text-sm leading-relaxed text-text-muted">{request.description}</p>}
+      {(request.notes || request.isbn || request.desired_start_date || request.duration_days) && (
+        <details className="mt-3 rounded-xl bg-[rgb(var(--color-interactive-surface)/.55)] px-3 py-2 text-sm text-text-muted">
+          <summary className="cursor-pointer font-semibold text-text-primary">Chi tiết yêu cầu</summary>
+          <div className="mt-2 space-y-1 text-xs">
+            {request.isbn && <p>ISBN: {request.isbn}</p>}
+            {request.desired_start_date && <p>Muốn bắt đầu: {formatDate(request.desired_start_date)}</p>}
+            {request.duration_days && <p>Thời gian mượn dự kiến: {request.duration_days} ngày</p>}
+            {request.notes && <p className="whitespace-pre-wrap">Ghi chú: {request.notes}</p>}
+          </div>
+        </details>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2 text-xs text-text-muted">
+        {request.pickup_area && <span className="rounded-lg bg-[rgb(var(--color-interactive-surface)/.7)] px-2 py-1">{request.pickup_area}</span>}
+        {request.expected_return_date && <span className="inline-flex items-center gap-1 rounded-lg bg-[rgb(var(--color-interactive-surface)/.7)] px-2 py-1"><CalendarDays className="h-3 w-3" />Trả trước {formatDate(request.expected_return_date)}</span>}
+        <span className="rounded-lg bg-[rgb(var(--color-interactive-surface)/.7)] px-2 py-1">Cập nhật {formatDate(request.updated_at ?? request.created_at)}</span>
+      </div>
+      {own && requestOffers.length > 0 && (
+        <div className="mt-4 space-y-2 border-t border-glass/10 pt-3">
+          {requestOffers.map((offer) => (
+            <div key={offer.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-glass/10 p-3">
+              <p className="text-sm text-text-muted">
+                <span className="font-semibold text-text-primary">{offer.book_id ? offerBookTitles[offer.book_id] ?? 'Sách đã đề nghị' : 'Đề nghị cũ chưa gắn sách'}</span>
+                {offer.message && <><br />{offer.message}</>}<br />
+                <span className="text-xs">{formatDate(offer.offered_start_date)} → {formatDate(offer.offered_end_date)} · {offerStatusLabel(offer.status)}</span>
+              </p>
+              {offer.status === 'pending' && (
+                <div className="flex gap-2">
+                  {offer.book_id
+                    ? <Button size="sm" disabled={busyActionId === offer.id} onClick={() => onAcceptOffer(offer.id)}>Chấp nhận</Button>
+                    : <span className="self-center text-xs text-accent-yellow">Đề nghị cũ chưa ghi rõ cuốn sách; không thể chấp nhận</span>}
+                  <Button size="sm" variant="outline" disabled={busyActionId === offer.id} onClick={() => onRespondOffer(offer.id, 'reject')}>Từ chối</Button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {own && (
+        <div className="mt-4 flex flex-wrap gap-2 border-t border-glass/10 pt-3">
+          {['searching', 'has_offer'].includes(request.status) && (
+            <Button size="sm" variant="outline" disabled={busyActionId === request.id} onClick={onEdit}>Sửa yêu cầu</Button>
+          )}
+          {['searching', 'has_offer'].includes(request.status) && (
+            <Button size="sm" variant="outline" disabled={busyActionId === request.id} onClick={() => onManage('cancel')}>Hủy yêu cầu</Button>
+          )}
+          {request.status === 'fulfilled' && (
+            <Button size="sm" variant="outline" disabled={busyActionId === request.id} onClick={() => onManage('close')}>Đóng yêu cầu</Button>
+          )}
+          {['cancelled', 'closed', 'expired'].includes(request.status) && (
+            <Button size="sm" variant="outline" disabled={busyActionId === request.id} onClick={() => onManage('reopen')}>Mở lại</Button>
+          )}
+        </div>
+      )}
+      {!own && (
+        ownOffer && ['pending', 'accepted'].includes(ownOffer.status) ? (
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-glass/10 pt-3">
+            <span className="text-xs text-text-muted">
+              Đề nghị của bạn: {offerStatusLabel(ownOffer.status)}
+              {ownOffer.book_id ? ` · ${offerBookTitles[ownOffer.book_id] ?? 'Sách đã đề nghị'}` : ''}
+            </span>
+            {ownOffer.status === 'pending' && (
+              <Button size="sm" variant="outline" disabled={busyActionId === ownOffer.id} onClick={() => onRespondOffer(ownOffer.id, 'withdraw')}>Rút đề nghị</Button>
+            )}
+          </div>
+        ) : ['searching', 'has_offer'].includes(request.status) && canOffer ? (
+          <Button type="button" size="sm" className="mt-4" disabled={!canUseAction} onClick={onOfferToLend}>
+            <HandHeart className="h-4 w-4" /> Tôi có thể cho mượn
+          </Button>
+        ) : null
+      )}
+    </article>
   )
 }
 
@@ -1032,6 +1705,7 @@ function LoanDashboard({
   offerRequests,
   currentUserId,
   offerLimit,
+  busyId,
   onLoadMoreOffers,
   onAcceptOffer,
   onRespondOffer,
@@ -1050,6 +1724,7 @@ function LoanDashboard({
   offerRequests: Record<string, OfferRequestRow>
   currentUserId: string
   offerLimit: number
+  busyId: string | null
   onLoadMoreOffers: () => void
   onAcceptOffer: (id: string) => void
   onRespondOffer: (id: string, action: 'withdraw' | 'reject') => void
@@ -1059,26 +1734,39 @@ function LoanDashboard({
   onRespondExtension: (id: string, accept: boolean) => void
 }) {
   const [extensionLoan, setExtensionLoan] = useState<LoanRow | null>(null)
+  const [extensionDate, setExtensionDate] = useState('')
+  const [extensionReason, setExtensionReason] = useState('')
+  const [extensionErrors, setExtensionErrors] = useState<Partial<Record<'requested_return_date' | 'reason', string>>>({})
   const active = [...borrowed, ...lent].filter((loan) => loan.status === 'active' || loan.status === 'awaiting_return_confirmation')
   const visibleOffers = offers
     .filter((offer) => offer.lender_id === currentUserId || offerRequests[offer.request_id]?.requester_id === currentUserId)
     .sort((left, right) => right.created_at.localeCompare(left.created_at))
+
+  const openExtensionForm = (loan: LoanRow) => {
+    setExtensionLoan(loan)
+    setExtensionDate('')
+    setExtensionReason('')
+    setExtensionErrors({})
+  }
+
   const submitExtension = async (event: FormEvent<HTMLFormElement>, loan: LoanRow) => {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    const requestedDate = String(form.get('requested_return_date') ?? '')
-    if (!requestedDate || requestedDate <= loan.expected_return_date) {
-      const input = event.currentTarget.elements.namedItem('requested_return_date')
-      if (input instanceof HTMLInputElement) {
-        input.setCustomValidity('Chọn ngày sau hạn trả hiện tại.')
-        input.reportValidity()
-        input.setCustomValidity('')
-      }
+    const errors = validateLoanExtensionForm({
+      requestedDate: extensionDate,
+      expectedReturnDate: loan.expected_return_date,
+      reason: extensionReason,
+    })
+    if (Object.keys(errors).length > 0) {
+      setExtensionErrors(errors)
       return
     }
-    const accepted = await onRequestExtension(loan.id, requestedDate, String(form.get('reason') ?? '').trim())
+    setExtensionErrors({})
+    const accepted = await onRequestExtension(loan.id, extensionDate, extensionReason.trim())
     if (accepted) setExtensionLoan(null)
   }
+
+  const todayKey = getTodayVietnamDateKey()
+
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       <section className="glass-card rounded-2xl p-4 sm:p-5 lg:col-span-2">
@@ -1108,13 +1796,13 @@ function LoanDashboard({
                   {offer.status === 'pending' && (
                     <div className="mt-3 flex flex-wrap gap-2">
                       {isLender
-                        ? <Button size="sm" variant="outline" onClick={() => onRespondOffer(offer.id, 'withdraw')}>Rút đề nghị</Button>
+                        ? <Button size="sm" variant="outline" disabled={busyId === offer.id} onClick={() => onRespondOffer(offer.id, 'withdraw')}>Rút đề nghị</Button>
                         : offerRequest?.requester_id === currentUserId && (
                           <>
                             {offer.book_id
-                              ? <Button size="sm" onClick={() => onAcceptOffer(offer.id)}>Chấp nhận</Button>
+                              ? <Button size="sm" disabled={busyId === offer.id} onClick={() => onAcceptOffer(offer.id)}>Chấp nhận</Button>
                               : <span className="self-center text-xs text-accent-yellow">Đề nghị cũ chưa ghi rõ cuốn sách; không thể chấp nhận</span>}
-                            <Button size="sm" variant="outline" onClick={() => onRespondOffer(offer.id, 'reject')}>Từ chối</Button>
+                            <Button size="sm" variant="outline" disabled={busyId === offer.id} onClick={() => onRespondOffer(offer.id, 'reject')}>Từ chối</Button>
                           </>
                         )}
                     </div>
@@ -1134,6 +1822,9 @@ function LoanDashboard({
               const remaining = daysUntil(loan.expected_return_date)
               const pendingExtensions = extensions.filter((extension) =>
                 extension.loan_id === loan.id && extension.status === 'pending')
+              const nextAllowedAfterDeadline = addDaysToDate(loan.expected_return_date, 1)
+              const nextAllowedAfterToday = addDaysToDate(todayKey, 1)
+              const extensionMin = nextAllowedAfterDeadline > nextAllowedAfterToday ? nextAllowedAfterDeadline : nextAllowedAfterToday
               return (
                 <article key={loan.id} className="rounded-xl border border-glass/10 p-3">
                   <p className="text-sm font-semibold text-text-primary">{loanTitles[loan.request_id] ?? (borrowing ? 'Sách tôi đang mượn' : 'Sách tôi đang cho mượn')}</p>
@@ -1144,43 +1835,76 @@ function LoanDashboard({
                     : remaining <= 3
                       ? <p className="mt-1 text-xs font-semibold text-accent-yellow">Còn {remaining} ngày đến hạn trả</p>
                       : null}
-                  {borrowing && loan.status === 'active' && (
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <Button size="sm" onClick={() => onMarkReturned(loan.id)}>Tôi đã trả sách</Button>
-                      {pendingExtensions.length === 0
-                        ? <Button size="sm" variant="outline" onClick={() => setExtensionLoan(loan)}>Xin gia hạn</Button>
-                        : <span className="self-center text-xs text-accent-yellow">Đang chờ phản hồi gia hạn</span>}
-                    </div>
-                  )}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {borrowing && loan.status === 'active' && (
+                      <>
+                        <Button size="sm" disabled={busyId === loan.id} onClick={() => onMarkReturned(loan.id)}>Tôi đã trả sách</Button>
+                        {pendingExtensions.length === 0
+                          ? <Button size="sm" variant="outline" disabled={busyId === loan.id} onClick={() => openExtensionForm(loan)}>Xin gia hạn</Button>
+                          : <span className="self-center text-xs text-accent-yellow">Đang chờ phản hồi gia hạn</span>}
+                      </>
+                    )}
+                    {!borrowing && loan.status === 'awaiting_return_confirmation' && (
+                      <Button size="sm" disabled={busyId === loan.id} onClick={() => onConfirmReturn(loan.id)}>Xác nhận đã nhận lại</Button>
+                    )}
+                    <Link
+                      to={`/app/schedule?kind=return&loanId=${encodeURIComponent(loan.id)}`}
+                      className="filter-chip inline-flex min-h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold"
+                    >
+                      <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" /> Đặt lịch trả sách
+                    </Link>
+                  </div>
                   {extensionLoan?.id === loan.id && borrowing && (
-                    <form className="mt-3 grid gap-2 rounded-lg border border-accent-yellow/20 bg-accent-yellow/[0.04] p-3" onSubmit={(event) => void submitExtension(event, loan)}>
-                      <label className="text-xs font-medium text-text-primary">
-                        Ngày trả mới
+                    <form noValidate className="mt-3 grid gap-2 rounded-lg border border-accent-yellow/20 bg-accent-yellow/[0.04] p-3" onSubmit={(event) => void submitExtension(event, loan)}>
+                      <div className="min-w-0">
+                        <label htmlFor={`ext-date-${loan.id}`} className="block text-xs font-medium text-text-primary">
+                          Ngày trả mới <span className="text-accent-rose">*</span>
+                        </label>
                         <input
+                          id={`ext-date-${loan.id}`}
                           name="requested_return_date"
                           type="date"
-                          min={addDaysToDate(loan.expected_return_date, 1)}
-                          required
+                          min={extensionMin}
+                          value={extensionDate}
+                          onChange={(event) => {
+                            setExtensionDate(event.target.value)
+                            setExtensionErrors((current) => ({ ...current, requested_return_date: undefined }))
+                          }}
+                          aria-invalid={Boolean(extensionErrors.requested_return_date)}
+                          className="field-control mt-1.5 w-full min-w-0 px-3 py-2"
+                        />
+                        {extensionErrors.requested_return_date && <p role="alert" className="mt-1 text-xs text-accent-rose">{extensionErrors.requested_return_date}</p>}
+                      </div>
+                      <div className="min-w-0">
+                        <label htmlFor={`ext-reason-${loan.id}`} className="block text-xs font-medium text-text-primary">
+                          Lý do (không bắt buộc)
+                        </label>
+                        <textarea
+                          id={`ext-reason-${loan.id}`}
+                          name="reason"
+                          maxLength={500}
+                          rows={2}
+                          value={extensionReason}
+                          onChange={(event) => {
+                            setExtensionReason(event.target.value)
+                            setExtensionErrors((current) => ({ ...current, reason: undefined }))
+                          }}
                           className="field-control mt-1.5 px-3 py-2"
                         />
-                      </label>
-                      <label className="text-xs font-medium text-text-primary">
-                        Lý do (không bắt buộc)
-                        <textarea name="reason" maxLength={500} rows={2} className="field-control mt-1.5 px-3 py-2" />
-                      </label>
+                        {extensionErrors.reason && <p role="alert" className="mt-1 text-xs text-accent-rose">{extensionErrors.reason}</p>}
+                      </div>
                       <div className="flex justify-end gap-2">
                         <Button type="button" size="sm" variant="outline" onClick={() => setExtensionLoan(null)}>Hủy</Button>
-                        <Button type="submit" size="sm">Gửi gia hạn</Button>
+                        <Button type="submit" size="sm" disabled={busyId === loan.id}>Gửi gia hạn</Button>
                       </div>
                     </form>
                   )}
-                  {!borrowing && loan.status === 'awaiting_return_confirmation' && <Button size="sm" className="mt-3" onClick={() => onConfirmReturn(loan.id)}>Xác nhận đã nhận lại</Button>}
                   {!borrowing && pendingExtensions.map((extension) => (
                     <div key={extension.id} className="mt-3 rounded-lg border border-accent-yellow/20 bg-accent-yellow/[0.05] p-2">
                       <p className="text-xs text-text-muted">Yêu cầu gia hạn đến {formatDate(extension.requested_return_date)}{extension.reason ? ` · ${extension.reason}` : ''}</p>
                       <div className="mt-2 flex gap-2">
-                        <Button size="sm" onClick={() => onRespondExtension(extension.id, true)}>Chấp nhận</Button>
-                        <Button size="sm" variant="outline" onClick={() => onRespondExtension(extension.id, false)}>Từ chối</Button>
+                        <Button size="sm" disabled={busyId === extension.id} onClick={() => onRespondExtension(extension.id, true)}>Chấp nhận</Button>
+                        <Button size="sm" variant="outline" disabled={busyId === extension.id} onClick={() => onRespondExtension(extension.id, false)}>Từ chối</Button>
                       </div>
                     </div>
                   ))}
@@ -1203,7 +1927,12 @@ function LoanDashboard({
         {completed.length === 0 ? <p className="mt-3 text-sm text-text-muted">Chưa có giao dịch hoàn tất.</p> : (
           <div className="mt-3 space-y-2">
             {completed.map((loan) => (
-              <p key={loan.id} className="rounded-xl border border-glass/10 p-3 text-sm text-text-muted">Hoàn tất ngày {loan.completed_at ? formatDate(loan.completed_at.slice(0, 10)) : '—'}</p>
+              <article key={loan.id} className="rounded-xl border border-glass/10 p-3">
+                <p className="text-sm font-semibold text-text-primary">{loanTitles[loan.request_id] ?? 'Sách đã mượn'}</p>
+                <p className="mt-1 text-xs text-text-muted">
+                  {loan.borrower_id === currentUserId ? 'Bạn đã mượn' : 'Bạn đã cho mượn'} · Hoàn tất ngày {loan.completed_at ? formatDate(loan.completed_at.slice(0, 10)) : '—'}
+                </p>
+              </article>
             ))}
           </div>
         )}
@@ -1214,6 +1943,7 @@ function LoanDashboard({
 
 function formatDate(value: string) {
   const date = new Date(`${value.slice(0, 10)}T12:00:00+07:00`)
+  if (Number.isNaN(date.getTime())) return value
   return new Intl.DateTimeFormat('vi-VN', { dateStyle: 'medium' }).format(date)
 }
 
@@ -1235,12 +1965,12 @@ function addDaysToDate(value: string, days: number) {
 }
 
 async function loadAllPages<T>(
-  loadPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  loadPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
 ) {
   const rows: T[] = []
   for (let from = 0; ; from += 100) {
     const { data, error } = await loadPage(from, from + 99)
-    if (error) throw new Error(error.message)
+    if (error) throw error
     const page = data ?? []
     rows.push(...page)
     if (page.length < 100) return rows
@@ -1248,20 +1978,9 @@ async function loadAllPages<T>(
 }
 
 function daysUntil(value: string) {
-  const todayVietnam = new Date(`${getTodayVietnamDate()}T12:00:00+07:00`).getTime()
+  const todayVietnam = new Date(`${getTodayVietnamDateKey()}T12:00:00+07:00`).getTime()
   const target = new Date(`${value.slice(0, 10)}T12:00:00+07:00`).getTime()
   return Math.ceil((target - todayVietnam) / 86400000)
-}
-
-function getTodayVietnamDate() {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date())
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]))
-  return `${values.year}-${values.month}-${values.day}`
 }
 
 function escapePostgrestLikeTerm(value: string) {

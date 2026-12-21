@@ -54,16 +54,25 @@ export function BookForm({
   const [customCategory, setCustomCategory] = useState(initialCategory.custom)
   const [condition, setCondition] = useState<BookCondition>(initial?.condition ?? 'good')
   const [exchangeType, setExchangeType] = useState<ExchangeType>(initial?.exchangeType ?? 'share')
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const [submitError, setSubmitError] = useState<string | null>(null)
   const categoryLabel = categoryChoice === OTHER_CATEGORY_VALUE
     ? OTHER_CATEGORY_LABEL
     : categoryChoice
   const updateCategory = (value: string) => {
     setCategoryChoice(value)
     if (value !== OTHER_CATEGORY_VALUE) setCustomCategory('')
+    setFieldErrors((current) => {
+      if (!current.category) return current
+      const next = { ...current }
+      delete next.category
+      return next
+    })
   }
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (isSubmitting) return
     const fd = new FormData(e.currentTarget)
     const selectedCategory = fd.get('category') as string
     const data = {
@@ -80,15 +89,13 @@ export function BookForm({
     }
 
     const errors = validateBookForm(data)
-    const errorEl = document.getElementById('form-errors')
     if (Object.keys(errors).length > 0) {
-      if (errorEl) {
-        errorEl.textContent = Object.values(errors).join('. ')
-        errorEl.classList.remove('hidden')
-      }
+      setFieldErrors(errors)
+      setSubmitError('Vui lòng kiểm tra lại các trường được đánh dấu bên dưới.')
       return
     }
-    if (errorEl) errorEl.classList.add('hidden')
+    setFieldErrors({})
+    setSubmitError(null)
 
     try {
       await onSubmit({
@@ -98,21 +105,22 @@ export function BookForm({
       })
     } catch (cause) {
       console.error('Book form submission failed', cause)
-      if (errorEl) {
-        errorEl.textContent = 'Chưa đăng sách được. Thông tin bạn nhập vẫn được giữ lại.'
-        errorEl.classList.remove('hidden')
-      }
+      setSubmitError('Chưa đăng sách được. Thông tin bạn nhập vẫn được giữ lại.')
     }
   }
 
   return (
-    <form onSubmit={(e) => void handleSubmit(e)} className="space-y-6">
+    <form noValidate onSubmit={(e) => void handleSubmit(e)} className="space-y-6">
       {cameraSlot}
 
-      <div id="form-errors" className="hidden text-sm text-accent-rose" role="alert" />
+      {submitError && (
+        <p id="form-errors" className="rounded-xl border border-accent-rose/25 bg-accent-rose/10 p-3 text-sm text-accent-rose" role="alert">
+          {submitError}
+        </p>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Tên sách *" name="title" defaultValue={initial?.title} placeholder="Tên sách của bạn" required />
+        <Field label="Tên sách *" name="title" defaultValue={initial?.title} placeholder="Tên sách của bạn" required error={fieldErrors.title} />
         <Field label="Tác giả" name="author" defaultValue={initial?.author} placeholder="Tác giả" />
       </div>
 
@@ -127,6 +135,9 @@ export function BookForm({
             label={categoryLabel}
             onChange={updateCategory}
           />
+          {fieldErrors.category && categoryChoice !== OTHER_CATEGORY_VALUE && (
+            <p role="alert" className="mt-1 text-xs text-accent-rose">{fieldErrors.category}</p>
+          )}
 
           {categoryChoice === OTHER_CATEGORY_VALUE && (
             <div className="mt-3">
@@ -142,6 +153,9 @@ export function BookForm({
                 required
                 className={liquidControlClass}
               />
+              {fieldErrors.category && (
+                <p role="alert" className="mt-1 text-xs text-accent-rose">{fieldErrors.category}</p>
+              )}
             </div>
           )}
         </div>
@@ -164,6 +178,7 @@ export function BookForm({
               { value: 'old', label: 'Cũ' },
             ]}
           />
+          {fieldErrors.condition && <p role="alert" className="mt-1 text-xs text-accent-rose">{fieldErrors.condition}</p>}
         </div>
       </div>
 
@@ -184,6 +199,7 @@ export function BookForm({
             { value: 'borrow', label: 'Cho mượn' },
           ]}
         />
+        {fieldErrors.exchangeType && <p role="alert" className="mt-1 text-xs text-accent-rose">{fieldErrors.exchangeType}</p>}
       </div>
 
       <div>
@@ -204,6 +220,7 @@ export function BookForm({
         <div>
           <p className="text-sm font-semibold text-text-primary">Thông tin liên hệ trên bài đăng</p>
           <p className="mt-1 text-xs text-text-muted">
+            Không bắt buộc; chỉ hiển thị công khai nếu bạn nhập vào bên dưới.
           </p>
         </div>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -213,6 +230,7 @@ export function BookForm({
             defaultValue={initial?.contactPhone}
             placeholder="0901234567"
             type="tel"
+            error={fieldErrors.contactPhone}
           />
           <Field
             label="Email liên hệ"
@@ -220,6 +238,7 @@ export function BookForm({
             defaultValue={initial?.contactEmail}
             placeholder="ban@email.com"
             type="email"
+            error={fieldErrors.contactEmail}
           />
           <Field
             label="Link Zalo"
@@ -227,6 +246,7 @@ export function BookForm({
             defaultValue={initial?.contactZaloUrl}
             placeholder="https://zalo.me/..."
             type="url"
+            error={fieldErrors.contactZaloUrl}
           />
           <Field
             label="Link Messenger"
@@ -234,6 +254,7 @@ export function BookForm({
             defaultValue={initial?.contactMessengerUrl}
             placeholder="https://m.me/..."
             type="url"
+            error={fieldErrors.contactMessengerUrl}
           />
         </div>
       </div>
@@ -433,6 +454,7 @@ function Field({
   placeholder,
   required,
   type = 'text',
+  error,
 }: {
   label: string
   name: string
@@ -440,6 +462,7 @@ function Field({
   placeholder?: string
   required?: boolean
   type?: string
+  error?: string
 }) {
   return (
     <div>
@@ -453,8 +476,10 @@ function Field({
         defaultValue={defaultValue}
         placeholder={placeholder}
         required={required}
+        aria-invalid={Boolean(error)}
         className={liquidControlClass}
       />
+      {error && <p role="alert" className="mt-1 text-xs text-accent-rose">{error}</p>}
     </div>
   )
 }

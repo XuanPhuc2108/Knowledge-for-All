@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAppSettings } from '../hooks/useAppSettings'
 import { useAuth } from '../hooks/useAuthState'
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import type { AppTheme } from '../hooks/appSettingsTypes'
 import { getAdapter } from '../lib/dataAdapter'
@@ -74,6 +75,7 @@ export function CommandPalette() {
   const inputRef = useRef<HTMLInputElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
+  useBodyScrollLock(open)
 
   const close = () => {
     setOpen(false)

@@ -99,7 +99,7 @@ export function ChatPage() {
   const otherName = conversation.ownerId === user.id ? conversation.requesterName : conversation.ownerName
 
   return (
-    <section className="mx-auto flex h-[calc(100dvh-11rem)] min-h-[30rem] max-w-3xl flex-col overflow-hidden rounded-2xl border border-glass/10 bg-[rgb(var(--color-interactive-surface)/.7)] shadow-[0_24px_64px_rgb(0_0_0_/_0.18)]">
+    <section className="mx-auto flex h-[calc(100dvh-11rem)] min-h-[18rem] max-w-3xl flex-col overflow-hidden rounded-2xl border border-glass/10 bg-[rgb(var(--color-interactive-surface)/.7)] shadow-[0_24px_64px_rgb(0_0_0_/_0.18)] sm:min-h-[28rem]">
       <header className="flex items-center gap-3 border-b border-glass/10 p-4 sm:p-5">
         <Link to="/app/requests" aria-label="Quay lại lời nhắn" className="filter-chip grid h-10 w-10 shrink-0 place-items-center rounded-xl">
           <ArrowLeft aria-hidden="true" className="h-4 w-4" />

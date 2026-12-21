@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Check, Clock3, MessageCircle, X } from 'lucide-react'
+import { CalendarDays, Check, Clock3, MessageCircle, X } from 'lucide-react'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { useAuth } from '../hooks/useAuthState'
 import { useToast } from '../hooks/useToast'
 import { getAdapter, getAdapterMode } from '../lib/dataAdapter'
 import { EXCHANGE_LABELS } from '../lib/constants'
-import { userFacingError } from '../lib/userFacingError'
+import { safeErrorMetadata, userFacingError } from '../lib/userFacingError'
 import type { ExchangeRequest } from '../types/book'
 
 const STATUS_LABELS: Record<ExchangeRequest['status'], string> = {
@@ -62,7 +62,7 @@ export function RequestsPage() {
         }
       })
       .catch((cause: unknown) => {
-        console.error('Unable to load book requests', cause)
+        console.error('Unable to load book requests', safeErrorMetadata(cause))
         if (!cancelled) setError(userFacingError(cause, 'Chưa thể tải lời nhắn. Hãy thử lại nha.'))
       })
       .finally(() => {
@@ -97,13 +97,14 @@ export function RequestsPage() {
     action: 'accept' | 'reject' | 'cancel' | 'confirm-completion',
     success: string,
   ) => {
+    if (busyId) return
     setBusyId(request.id)
     try {
       await getAdapter().updateExchangeRequest(request.id, action)
       showToast(success, 'success')
       setRefreshKey((current) => current + 1)
     } catch (cause) {
-      console.error('Unable to update a book request', cause)
+      console.error('Unable to update a book request', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể cập nhật lời nhắn. Hãy thử lại nha.'), 'error')
     } finally {
       setBusyId(null)
@@ -111,6 +112,7 @@ export function RequestsPage() {
   }
 
   const submitCounteroffer = async (request: ExchangeRequest) => {
+    if (busyId) return
     if (!counterofferBookId) {
       showToast('Chọn cuốn sách thay thế để gửi đề nghị mới.', 'error')
       return
@@ -125,7 +127,7 @@ export function RequestsPage() {
       setCounterofferBookId('')
       setRefreshKey((current) => current + 1)
     } catch (cause) {
-      console.error('Unable to submit exchange counteroffer', cause)
+      console.error('Unable to submit exchange counteroffer', safeErrorMetadata(cause))
       showToast(userFacingError(cause, 'Chưa thể gửi đề nghị thay thế.'), 'error')
     } finally {
       setBusyId(null)
@@ -239,7 +241,7 @@ export function RequestsPage() {
                     {request.message}
                   </p>
                 )}
-                {request.status === 'accepted' && isSupabase && (
+                {request.status === 'accepted' && (
                   <p className="mt-3 text-xs text-text-muted">
                     {ownCompletion
                       ? otherCompletion
@@ -272,7 +274,7 @@ export function RequestsPage() {
                   </form>
                 )}
                 <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-glass/10 pt-3">
-                  {request.chatId && ['pending', 'accepted', 'completed'].includes(request.status) && (
+                  {request.chatId && ['pending', 'counteroffer', 'accepted', 'completed'].includes(request.status) && (
                     <Link to={`/app/messages/${request.chatId}`} className="inline-flex min-h-10 items-center gap-2 rounded-xl bg-accent-yellow px-3.5 py-2 text-sm font-semibold text-dark hover:brightness-105">
                       <MessageCircle aria-hidden="true" className="h-4 w-4" /> Mở cuộc trò chuyện
                     </Link>
@@ -280,6 +282,17 @@ export function RequestsPage() {
                   <Link to={`/app/books/${request.bookId}`} className="filter-chip inline-flex min-h-10 items-center rounded-xl px-3.5 py-2 text-sm">
                     Xem sách
                   </Link>
+                  {request.status === 'accepted' && (
+                    <Link
+                      to={`/app/schedule?kind=exchange&exchangeRequestId=${encodeURIComponent(request.id)}`}
+                      className="filter-chip inline-flex min-h-10 items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold text-accent-teal"
+                    >
+                      <CalendarDays aria-hidden="true" className="h-4 w-4" /> Đặt lịch trao đổi
+                    </Link>
+                  )}
+                  {isOwner && request.status === 'counteroffer' && (
+                    <span className="text-xs text-accent-yellow">Bạn đã đề xuất cuốn thay thế; đang chờ người gửi phản hồi.</span>
+                  )}
                   {isOwner && request.status === 'pending' && (
                     <>
                       <Button size="sm" disabled={busyId === request.id} onClick={() => void runAction(request, 'accept', 'Đã đồng ý kết nối.')}>
@@ -313,6 +326,9 @@ export function RequestsPage() {
                       <Button size="sm" variant="outline" disabled={busyId === request.id} onClick={() => void runAction(request, 'reject', 'Đã từ chối đề nghị thay thế.')}>
                         <X aria-hidden="true" className="h-4 w-4" /> Từ chối
                       </Button>
+                      <Button size="sm" variant="ghost" disabled={busyId === request.id} onClick={() => void runAction(request, 'cancel', 'Đã hủy lời đề nghị.')}>
+                        Hủy đề nghị
+                      </Button>
                     </>
                   )}
                   {!isOwner && request.status === 'pending' && (
@@ -320,7 +336,7 @@ export function RequestsPage() {
                       Hủy đề nghị
                     </Button>
                   )}
-                  {request.status === 'accepted' && isSupabase && !ownCompletion && (
+                  {request.status === 'accepted' && !ownCompletion && (
                     <Button size="sm" variant="outline" disabled={busyId === request.id} onClick={() => void runAction(request, 'confirm-completion', 'Đã ghi nhận xác nhận của bạn.')}>
                       Xác nhận đã hoàn tất
                     </Button>

@@ -1,17 +1,20 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { ArrowLeft, Flag, Heart, Mail, MapPin, MessageCircle, Phone, ShieldCheck, Star } from 'lucide-react'
+import { ArrowLeft, Flag, Heart, Mail, MapPin, MessageCircle, Phone, ShieldCheck, Star, X } from 'lucide-react'
 import { Button } from '../components/Button'
 import { BookCard } from '../components/BookCard'
 import { BookShareSection } from '../components/BookShareSection'
 import { EmptyState } from '../components/EmptyState'
 import { ImageWithSkeleton } from '../components/ImageWithSkeleton'
 import { useAuth } from '../hooks/useAuthState'
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useFavorites } from '../hooks/useFavorites'
 import { useToast } from '../hooks/useToast'
 import { getAdapter, getAdapterMode } from '../lib/dataAdapter'
 import { CONDITION_LABELS, EXCHANGE_LABELS, STATUS_LABELS } from '../lib/constants'
 import { formatDistance, haversineDistance } from '../lib/geo'
+import { localBorrowingStore } from '../lib/localBorrowing'
 import { safeErrorMetadata, userFacingError } from '../lib/userFacingError'
 import { classifyBookCoverLuminance, readBookCoverLuminance, type BookCoverTone } from '../lib/bookAmbient.ts'
 import { getSupabaseClient } from '../lib/supabase'
@@ -52,6 +55,8 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
   const [memberReviews, setMemberReviews] = useState<CommunityReview[]>([])
   const [trustLoadFailed, setTrustLoadFailed] = useState(false)
   const [ambientToneState, setAmbientToneState] = useState<{ src: string; tone: BookCoverTone } | null>(null)
+  const requestLockRef = useRef(false)
+  const reportLockRef = useRef(false)
   const displayedBook = book?.id === id ? book : initialBook
   const coverUrl = displayedBook?.imageUrls[0]
   const ambientTone = ambientToneState && ambientToneState.src === coverUrl
@@ -63,12 +68,18 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
     [displayedBook?.id],
   )
 
+  useBodyScrollLock(requestOpen || reportOpen)
+
   useEffect(() => {
-    if (!requestOpen) return
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => { document.body.style.overflow = previousOverflow }
-  }, [requestOpen])
+    if (!requestOpen && !reportOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (requestOpen && !requestLockRef.current) setRequestOpen(false)
+      if (reportOpen && !reportLockRef.current) setReportOpen(false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [reportOpen, requestOpen])
 
   useEffect(() => {
     let cancelled = false
@@ -202,12 +213,13 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
 
   const submitReport = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!user || !displayedBook) return
+    if (reportLockRef.current || reporting || !user || !displayedBook) return
     setReportError(null)
     if (reportDetails.trim().length > 1000) {
       setReportError('Mô tả tối đa 1000 ký tự.')
       return
     }
+    reportLockRef.current = true
     setReporting(true)
     try {
       await getAdapter().reportBook(user.id, displayedBook.id, reportReason, reportDetails)
@@ -215,16 +227,17 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
       setReportOpen(false)
       setReportDetails('')
     } catch (cause) {
-      console.error('Unable to report a public book listing', cause)
+      console.error('Unable to report a public book listing', safeErrorMetadata(cause))
       setReportError(userFacingError(cause, 'Chưa thể gửi báo cáo. Vui lòng thử lại.'))
     } finally {
+      reportLockRef.current = false
       setReporting(false)
     }
   }
 
   const submitRequest = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (requesting || !displayedBook) return
+    if (requestLockRef.current || requesting || !displayedBook) return
     if (!user) {
       setRequestError('Phiên đăng nhập không còn hiệu lực. Đăng nhập lại rồi thử nha.')
       return
@@ -239,6 +252,7 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
       return
     }
     setRequestError(null)
+    requestLockRef.current = true
     setRequesting(true)
     try {
       if (displayedBook.exchangeType === 'exchange') {
@@ -248,8 +262,16 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
           message,
         })
         showToast('Đã gửi lời đề nghị trao đổi đến người đăng.', 'success')
+        setRequestOpen(false)
+        setRequestMessage('')
         if (request.chatId) navigate(`/app/messages/${request.chatId}`)
         else navigate('/app/requests')
+      } else if (getAdapterMode() === 'local') {
+        localBorrowingStore.createBookBorrowingRequest(user.id, displayedBook, message)
+        showToast('Đã gửi yêu cầu mượn. Chủ sách sẽ phản hồi kèm thời hạn cho mượn.', 'success')
+        setRequestOpen(false)
+        setRequestMessage('')
+        navigate('/app/borrowing')
       } else {
         const supabase = getSupabaseClient()
         if (!supabase) throw new Error('Tính năng gửi yêu cầu mượn cần kết nối Supabase.')
@@ -268,6 +290,7 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
       console.error('Unable to create a book request', safeErrorMetadata(cause))
       setRequestError(userFacingError(cause, 'Chưa thể gửi lời đề nghị. Vui lòng thử lại.'))
     } finally {
+      requestLockRef.current = false
       setRequesting(false)
     }
   }
@@ -516,89 +539,149 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
         </section>
       )}
 
-      {reportOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-dark/85 p-4" role="presentation">
-          <section role="dialog" aria-modal="true" aria-labelledby="report-title" className="glass-card w-full max-w-lg rounded-card p-5 sm:p-6">
-            <h2 id="report-title" className="text-lg font-bold text-text-primary">Báo cáo bài đăng</h2>
-            <p className="mt-1 text-sm text-text-muted">
-              {getAdapterMode() === 'supabase'
-                ? 'Báo cáo sẽ được gửi để quản trị viên xem xét.'
-                : 'Đang dùng chế độ trên thiết bị: báo cáo chỉ được lưu cục bộ, chưa gửi tới quản trị viên.'}
-            </p>
-            <form onSubmit={(event) => void submitReport(event)} className="mt-4 space-y-4">
-              <label className="block text-sm font-medium">
-                Lý do
-                <select value={reportReason} onChange={(event) => setReportReason(event.target.value as BookReportReason)} className="mt-1.5 w-full rounded-lg border border-glass bg-dark px-3 py-2.5 text-text-primary">
-                  {REPORT_REASONS.map((reason) => <option key={reason.value} value={reason.value}>{reason.label}</option>)}
-                </select>
-              </label>
-              <label className="block text-sm font-medium">
-                Mô tả thêm (không bắt buộc)
-                <textarea value={reportDetails} onChange={(event) => setReportDetails(event.target.value)} maxLength={1000} rows={3} className="field-control mt-1.5 px-3 py-2.5 text-sm" />
-              </label>
-              {reportError && <p className="text-sm text-accent-rose" role="alert">{reportError}</p>}
-              <div className="flex justify-end gap-2">
+      {reportOpen && createPortal(
+        <div
+          className="fixed inset-0 z-[1000] flex h-[100dvh] items-end justify-center bg-dark/85 p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] backdrop-blur-sm sm:items-center sm:p-4"
+          role="presentation"
+          onMouseDown={(event) => { if (event.target === event.currentTarget && !reporting) setReportOpen(false) }}
+        >
+          <section role="dialog" aria-modal="true" aria-labelledby="report-title" className="glass-card flex max-h-[calc(100dvh-1rem)] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl sm:max-h-[calc(100dvh-2rem)] sm:rounded-card">
+            <header className="flex shrink-0 items-start justify-between gap-3 border-b border-glass/10 px-5 py-4 sm:px-6">
+              <div>
+                <h2 id="report-title" className="text-lg font-bold text-text-primary">Báo cáo bài đăng</h2>
+                <p className="mt-1 text-sm text-text-muted">
+                  {getAdapterMode() === 'supabase'
+                    ? 'Báo cáo sẽ được gửi để quản trị viên xem xét.'
+                    : 'Đang dùng chế độ trên thiết bị: báo cáo chỉ được lưu cục bộ, chưa gửi tới quản trị viên.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={reporting}
+                onClick={() => setReportOpen(false)}
+                aria-label="Đóng báo cáo"
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-text-muted hover:bg-[rgb(var(--color-interactive-surface)/.8)] hover:text-text-primary"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </header>
+            <form noValidate onSubmit={(event) => void submitReport(event)} className="flex min-h-0 flex-1 flex-col">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 sm:p-6">
+                <label className="block text-sm font-medium text-text-primary">
+                  Lý do
+                  <select value={reportReason} onChange={(event) => setReportReason(event.target.value as BookReportReason)} className="field-control mt-1.5 w-full px-3 py-2.5 text-sm">
+                    {REPORT_REASONS.map((reason) => <option key={reason.value} value={reason.value}>{reason.label}</option>)}
+                  </select>
+                </label>
+                <label className="block text-sm font-medium text-text-primary">
+                  Mô tả thêm (không bắt buộc)
+                  <textarea value={reportDetails} onChange={(event) => setReportDetails(event.target.value)} maxLength={1000} rows={3} className="field-control mt-1.5 px-3 py-2.5 text-sm" />
+                </label>
+                {reportError && <p className="rounded-xl border border-accent-rose/25 bg-accent-rose/10 p-3 text-sm text-accent-rose" role="alert">{reportError}</p>}
+              </div>
+              <footer className="flex shrink-0 justify-end gap-2 border-t border-glass/10 bg-dark-secondary/95 px-5 py-3 sm:px-6">
                 <Button type="button" variant="outline" disabled={reporting} onClick={() => setReportOpen(false)}>Hủy</Button>
                 <Button type="submit" variant="danger" disabled={reporting}>{reporting ? 'Đang gửi...' : 'Gửi báo cáo'}</Button>
-              </div>
+              </footer>
             </form>
           </section>
-        </div>
+        </div>,
+        document.body,
       )}
-      {requestOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto overscroll-contain bg-dark/85 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !requesting) setRequestOpen(false) }}>
-          <section role="dialog" aria-modal="true" aria-labelledby="request-title" className="glass-card max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto overscroll-contain rounded-card p-5 sm:p-6">
-            <h2 id="request-title" className="text-lg font-bold text-text-primary">Gửi lời đề nghị</h2>
-            <p className="mt-1 text-sm text-text-muted">Giới thiệu ngắn gọn bạn muốn kết nối ra sao về “{displayedBook.title}”.</p>
-            <form onSubmit={(event) => void submitRequest(event)} className="mt-4 space-y-4">
-              {displayedBook.exchangeType === 'exchange' && (
-                <div>
-                  <label htmlFor="offered-book" className="block text-sm font-medium text-text-primary">Cuốn sách bạn sẽ trao đổi</label>
-                  {eligibleExchangeBooks.length > 0 ? (
-                    <select
-                      id="offered-book"
-                      value={offeredBookId}
-                      onChange={(event) => setOfferedBookId(event.target.value)}
-                      required
-                      className="field-control mt-1.5"
-                    >
-                      <option value="">Chọn một cuốn sách của bạn</option>
-                      {eligibleExchangeBooks.map((book) => (
-                        <option key={book.id} value={book.id}>
-                          {book.title}{book.author ? ` - ${book.author}` : ''}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <p className="mt-2 rounded-xl border border-accent-yellow/20 bg-accent-yellow/[0.06] p-3 text-sm text-text-muted">
-                      Bạn cần có ít nhất một cuốn ở trạng thái “Trao đổi” trong Sách của tôi.
-                    </p>
-                  )}
-                </div>
-              )}
-              <label htmlFor="request-message" className="block text-sm font-medium text-text-primary">
-                Lời nhắn
-                <textarea
-                  id="request-message"
-                  value={requestMessage}
-                  onChange={(event) => setRequestMessage(event.target.value)}
-                  minLength={10}
-                  maxLength={1000}
-                  rows={4}
-                  required
-                  className="field-control mt-1.5 px-3 py-2.5 text-sm"
-                  placeholder="Chào bạn, mình muốn hỏi thêm về cuốn sách..."
-                />
-              </label>
-              <p className="text-right text-xs text-text-muted">{requestMessage.length}/1000</p>
-              {requestError && <p className="text-sm text-accent-rose" role="alert">{requestError}</p>}
-              <div className="flex justify-end gap-2">
-                <Button type="button" variant="outline" disabled={requesting} onClick={() => setRequestOpen(false)}>Để sau</Button>
-                <Button type="submit" disabled={requesting}>{requesting ? 'Đang gửi...' : 'Gửi đề nghị'}</Button>
+      {requestOpen && createPortal(
+        <div
+          className="fixed inset-0 z-[1000] flex h-[100dvh] items-end justify-center bg-dark/85 p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] backdrop-blur-sm sm:items-center sm:p-4"
+          role="presentation"
+          onMouseDown={(event) => { if (event.target === event.currentTarget && !requesting) setRequestOpen(false) }}
+        >
+          <section role="dialog" aria-modal="true" aria-labelledby="request-title" className="glass-card flex max-h-[calc(100dvh-1rem)] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl sm:max-h-[calc(100dvh-2rem)] sm:rounded-card">
+            <header className="flex shrink-0 items-start justify-between gap-3 border-b border-glass/10 px-5 py-4 sm:px-6">
+              <div className="min-w-0">
+                <h2 id="request-title" className="text-lg font-bold text-text-primary">Gửi lời đề nghị</h2>
+                <p className="mt-1 text-sm text-text-muted">Giới thiệu ngắn gọn bạn muốn kết nối ra sao về “{displayedBook.title}”.</p>
               </div>
+              <button
+                type="button"
+                disabled={requesting}
+                onClick={() => setRequestOpen(false)}
+                aria-label="Đóng hộp thoại gửi lời đề nghị"
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-xl text-text-muted hover:bg-[rgb(var(--color-interactive-surface)/.8)] hover:text-text-primary"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </header>
+            <form noValidate onSubmit={(event) => void submitRequest(event)} className="flex min-h-0 flex-1 flex-col">
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 sm:p-6">
+                {displayedBook.exchangeType === 'exchange' && (
+                  <div>
+                    <label htmlFor="offered-book" className="block text-sm font-medium text-text-primary">
+                      Cuốn sách bạn sẽ trao đổi <span className="text-accent-rose">*</span>
+                    </label>
+                    {eligibleExchangeBooks.length > 0 ? (
+                      <select
+                        id="offered-book"
+                        value={offeredBookId}
+                        onChange={(event) => {
+                          setOfferedBookId(event.target.value)
+                          if (requestError) setRequestError(null)
+                        }}
+                        required
+                        className="field-control mt-1.5"
+                      >
+                        <option value="">Chọn một cuốn sách của bạn</option>
+                        {eligibleExchangeBooks.map((book) => (
+                          <option key={book.id} value={book.id}>
+                            {book.title}{book.author ? ` - ${book.author}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <p className="mt-2 rounded-xl border border-accent-yellow/20 bg-accent-yellow/[0.06] p-3 text-sm text-text-muted">
+                        Bạn cần có ít nhất một cuốn ở trạng thái “Trao đổi” trong Sách của tôi.
+                      </p>
+                    )}
+                  </div>
+                )}
+                <div>
+                  <label htmlFor="request-message" className="block text-sm font-medium text-text-primary">
+                    Lời nhắn <span className="text-accent-rose">*</span>
+                  </label>
+                  <textarea
+                    id="request-message"
+                    value={requestMessage}
+                    onChange={(event) => {
+                      setRequestMessage(event.target.value)
+                      if (requestError) setRequestError(null)
+                    }}
+                    minLength={10}
+                    maxLength={1000}
+                    rows={4}
+                    required
+                    aria-invalid={Boolean(requestError)}
+                    className="field-control mt-1.5 px-3 py-2.5 text-sm"
+                    placeholder="Chào bạn, mình muốn hỏi thêm về cuốn sách..."
+                  />
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-text-muted">
+                    <span>Tối thiểu 10 ký tự</span>
+                    <span>{requestMessage.length}/1000</span>
+                  </div>
+                </div>
+                {requestError && (
+                  <p className="rounded-xl border border-accent-rose/25 bg-accent-rose/10 p-3 text-sm text-accent-rose" role="alert">
+                    {requestError}
+                  </p>
+                )}
+              </div>
+              <footer className="flex shrink-0 justify-end gap-2 border-t border-glass/10 bg-dark-secondary/95 px-5 py-3 sm:px-6">
+                <Button type="button" variant="outline" disabled={requesting} onClick={() => setRequestOpen(false)}>Để sau</Button>
+                <Button type="submit" disabled={requesting || (displayedBook.exchangeType === 'exchange' && eligibleExchangeBooks.length === 0)}>
+                  {requesting ? 'Đang gửi...' : 'Gửi đề nghị'}
+                </Button>
+              </footer>
             </form>
           </section>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )

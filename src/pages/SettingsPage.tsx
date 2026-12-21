@@ -2,6 +2,7 @@ import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Accessibility, Bell, BookOpen, ChevronRight, CircleUserRound, Eye, EyeOff, Gauge, History, ImagePlus, LockKeyhole, MapPin, Monitor, Moon, Palette, ShieldCheck, Smartphone, Sparkles, Sun, Trash2, Volume2, VolumeX, Zap } from 'lucide-react'
 import { useAuth } from '../hooks/useAuthState'
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useToast } from '../hooks/useToast'
 import { useGeolocation } from '../hooks/useGeolocation'
 import { usePwaInstall } from '../hooks/pwaContext'
@@ -48,6 +49,7 @@ export function SettingsPage() {
   const [deleteConfirmation, setDeleteConfirmation] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [recentBooksCount, setRecentBooksCount] = useState(readRecentBooksCount)
+  useBodyScrollLock(showDelete)
 
   if (!user) return null
 
@@ -625,7 +627,12 @@ export function SettingsPage() {
       </div>
 
       {showDelete && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-dark/85 p-4" role="presentation">
+        <div
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-dark/85 p-4 backdrop-blur-sm"
+          role="presentation"
+          onMouseDown={(event) => { if (event.target === event.currentTarget && !deleting) { setShowDelete(false); setDeleteConfirmation('') } }}
+          onKeyDown={(event) => { if (event.key === 'Escape' && !deleting) { setShowDelete(false); setDeleteConfirmation('') } }}
+        >
           <section
             role="alertdialog"
             aria-modal="true"

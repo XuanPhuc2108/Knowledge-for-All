@@ -5,6 +5,7 @@ import { Button } from '../components/Button'
 import { BookiSelect } from '../components/BookiSelect'
 import { EmptyState } from '../components/EmptyState'
 import { useAuth } from '../hooks/useAuthState'
+import { useBodyScrollLock } from '../hooks/useBodyScrollLock'
 import { useMyBooks } from '../hooks/useBooks'
 import { useToast } from '../hooks/useToast'
 import { STATUS_LABELS } from '../lib/constants'
@@ -32,6 +33,7 @@ export function MyBooksPage() {
   const [deleteId, setDeleteId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [updatingId, setUpdatingId] = useState<string | null>(null)
+  useBodyScrollLock(Boolean(deleteId))
 
   const filteredBooks = useMemo(
     () => activeTab === 'all' ? books : books.filter((book) => book.status === activeTab),
@@ -203,7 +205,12 @@ export function MyBooksPage() {
       )}
 
       {deleteId && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-dark/85 p-4" role="presentation">
+        <div
+          className="fixed inset-0 z-[1000] flex items-center justify-center bg-dark/85 p-4 backdrop-blur-sm"
+          role="presentation"
+          onMouseDown={(event) => { if (event.target === event.currentTarget && !deleting) setDeleteId(null) }}
+          onKeyDown={(event) => { if (event.key === 'Escape' && !deleting) setDeleteId(null) }}
+        >
           <section role="alertdialog" aria-modal="true" aria-labelledby="delete-book-title" className="glass-card w-full max-w-sm rounded-card p-6">
             <h2 id="delete-book-title" className="text-lg font-bold text-text-primary">Xác nhận xóa sách?</h2>
             <p className="mt-2 text-sm text-text-muted">Bài đăng sẽ bị xóa vĩnh viễn. Hành động này không thể hoàn tác.</p>

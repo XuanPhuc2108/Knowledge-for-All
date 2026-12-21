@@ -236,7 +236,7 @@ begin
     case when p_action='withdraw' then 'Đề nghị cho mượn đã được rút' else 'Đề nghị cho mượn đã bị từ chối' end,
     'Trạng thái đề nghị đã được cập nhật.', '/app/borrowing'
   );
-end if;
+end;
 $$;
 revoke all on function public.respond_borrowing_offer(uuid,text) from public, anon;
 grant execute on function public.respond_borrowing_offer(uuid,text) to authenticated;
