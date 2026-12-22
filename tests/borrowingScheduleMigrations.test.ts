@@ -26,6 +26,10 @@ const detailRequestFixSql = readFileSync(
   new URL('../supabase-migration-booki-detail-borrowing-workflow.sql', import.meta.url),
   'utf8',
 )
+const deploymentGuide = readFileSync(
+  new URL('../docs/borrowing-reminders-supabase.md', import.meta.url),
+  'utf8',
+)
 
 test('borrowing and exchange migrations keep valid function boundaries and signatures', () => {
   const requestFunction = borrowingCompletionSql.match(
@@ -137,4 +141,35 @@ test('appointment history, rescheduling and reminders remain private and idempot
   assert.match(scheduleSql, /where reschedule_of = v_current\.id\s+and status in \('proposed','confirmed','reschedule_requested'\)/)
   assert.match(scheduleSql, /else 'waiting_schedule'/)
   assert.match(scheduleSql, /another active appointment already exists/i)
+})
+
+test('deployment guide includes the ordered schema dependencies for all three workflows', () => {
+  const requiredMigrations = [
+    'supabase-migration-profile-settings-marketplace.sql',
+    'supabase-migration-book-contact-social.sql',
+    'supabase-migration-booki-roles-moderation.sql',
+    'supabase-migration-book-borrowing.sql',
+    'supabase-migration-book-borrowing-completion.sql',
+    'supabase-migration-book-exchange-scheduling.sql',
+    'supabase-migration-book-cover-storage.sql',
+    'supabase-migration-booki-borrowing-book-links.sql',
+    'supabase-migration-booki-schedule-history.sql',
+    'supabase-migration-booki-detail-borrowing-workflow.sql',
+    'supabase-migration-booki-product-completion.sql',
+    'supabase-migration-booki-guard.sql',
+    'supabase-migration-booki-public-profile-join.sql',
+    'supabase-migration-booki-public-books-moderation-visibility.sql',
+    'supabase-migration-booki-audit-repairs.sql',
+  ]
+  let previousPosition = -1
+  for (const migration of requiredMigrations) {
+    const position = deploymentGuide.indexOf(migration)
+    assert.ok(position > previousPosition, `${migration} must be listed in dependency order`)
+    previousPosition = position
+  }
+  assert.match(deploymentGuide, /Deploy lại frontend trên Vercel không cập nhật\s+database/)
+  assert.match(deploymentGuide, /to_regprocedure\('public\.create_book_appointment/)
+  assert.match(deploymentGuide, /to_regclass\('public\.messages'\)/)
+  assert.match(deploymentGuide, /table_name = 'exchange_requests' and column_name = 'completed_at'/)
+  assert.match(deploymentGuide, /table_name = 'book_appointments' and column_name = 'reschedule_of'/)
 })
