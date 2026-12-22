@@ -11,6 +11,9 @@ Các migration dưới đây chỉ được áp dụng trên môi trường Supa
 4. `supabase-migration-book-cover-storage.sql` (cần cho ảnh bìa yêu cầu mượn)
 5. `supabase-migration-booki-borrowing-book-links.sql`
 6. `supabase-migration-booki-schedule-history.sql`
+7. `supabase-migration-booki-detail-borrowing-workflow.sql`
+8. `supabase-migration-booki-audit-repairs.sql`
+9. `supabase-migration-booki-product-completion.sql` (nếu project chưa có các RPC hoàn thiện trao đổi)
 
 Migration thứ tư liên kết đề nghị và phiếu mượn với cuốn sách cụ thể; nó thay RPC
 chấp nhận đề nghị để khóa yêu cầu/sách, tạo phiếu mượn, đóng các đề nghị cạnh tranh,

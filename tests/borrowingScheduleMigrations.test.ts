@@ -107,6 +107,18 @@ test('borrowing offer acceptance and responses lock requests before offers', () 
   assert.match(acceptance[1], /set status = 'loaned'/)
 })
 
+test('schedule loading does not discard successful sources when one source fails', () => {
+  const scheduleSource = readFileSync(
+    new URL('../src/pages/SchedulePage.tsx', import.meta.url),
+    'utf8',
+  )
+  assert.match(scheduleSource, /Promise\.allSettled/)
+  assert.match(scheduleSource, /setAppointments\(appointmentRows\)/)
+  assert.match(scheduleSource, /setExchanges\(exchangeRows\)/)
+  assert.match(scheduleSource, /setLoans\(loanRows\)/)
+  assert.match(scheduleSource, /Chưa mở được toàn bộ lịch/)
+})
+
 test('appointment history, rescheduling and reminders remain private and idempotent', () => {
   assert.match(scheduleSql, /create table if not exists public\.book_appointment_events/)
   assert.match(scheduleSql, /participant_a = auth\.uid\(\) or a\.participant_b = auth\.uid\(\)/)
