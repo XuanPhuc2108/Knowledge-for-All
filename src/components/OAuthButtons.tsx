@@ -29,8 +29,10 @@ export function OAuthButtons({
   const [googleLoading, setGoogleLoading] = useState(false)
   const [gisReady, setGisReady] = useState(false)
   const [gisUnavailable, setGisUnavailable] = useState(false)
+  const [nonceAttempt, setNonceAttempt] = useState(0)
   const gisContainerRef = useRef<HTMLDivElement>(null)
   const nonceRef = useRef<string | null>(null)
+  const submitLockRef = useRef(false)
   const onErrorRef = useRef(onError)
   const onBusyChangeRef = useRef(onBusyChange)
 
@@ -44,6 +46,7 @@ export function OAuthButtons({
   useEffect(() => {
     if (!useGisFlow || disabled) return
     let cancelled = false
+    let observer: ResizeObserver | null = null
 
     void (async () => {
       try {
@@ -60,13 +63,15 @@ export function OAuthButtons({
           use_fedcm_for_prompt: true,
           context: 'signin',
           callback: (response) => {
-            if (cancelled) return
+            if (cancelled || submitLockRef.current) return
             const credential = response.credential
             const activeNonce = nonceRef.current
             if (!credential || !activeNonce) {
               onErrorRef.current('Bạn đã hủy đăng nhập Google hoặc chưa nhận được xác thực.')
+              setNonceAttempt((attempt) => attempt + 1)
               return
             }
+            submitLockRef.current = true
             setGoogleLoading(true)
             onBusyChangeRef.current?.(true)
             void signInWithGoogleCredential(credential, activeNonce)
@@ -76,8 +81,10 @@ export function OAuthButtons({
               .catch((cause: unknown) => {
                 console.error('Unable to sign in with Google ID token', cause)
                 onErrorRef.current(userFacingError(cause, 'Chưa thể đăng nhập bằng Google. Vui lòng thử lại.'))
+                setNonceAttempt((attempt) => attempt + 1)
               })
               .finally(() => {
+                submitLockRef.current = false
                 if (!cancelled) {
                   setGoogleLoading(false)
                   onBusyChangeRef.current?.(false)
@@ -89,17 +96,35 @@ export function OAuthButtons({
         const container = gisContainerRef.current
         container.innerHTML = ''
         const isDark = document.documentElement.dataset.theme !== 'light'
-        gis.renderButton(container, {
-          type: 'standard',
-          theme: isDark ? 'filled_black' : 'outline',
-          size: 'large',
-          text: 'continue_with',
-          shape: 'pill',
-          logo_alignment: 'left',
-          width: Math.min(360, Math.max(240, container.clientWidth || 320)),
-          locale: 'vi',
-        })
+        const renderGis = () => {
+          if (!gisContainerRef.current) return
+          const targetWidth = Math.min(360, Math.max(220, Math.floor(gisContainerRef.current.clientWidth || 300)))
+          gisContainerRef.current.innerHTML = ''
+          gis.renderButton(gisContainerRef.current, {
+            type: 'standard',
+            theme: isDark ? 'filled_black' : 'outline',
+            size: 'large',
+            text: 'continue_with',
+            shape: 'pill',
+            logo_alignment: 'left',
+            width: targetWidth,
+            locale: 'vi',
+          })
+        }
+        renderGis()
         setGisReady(true)
+
+        if (typeof ResizeObserver !== 'undefined') {
+          let lastWidth = Math.floor(container.clientWidth)
+          observer = new ResizeObserver((entries) => {
+            const nextWidth = Math.floor(entries[0]?.contentRect.width ?? 0)
+            if (nextWidth > 0 && Math.abs(nextWidth - lastWidth) >= 12) {
+              lastWidth = nextWidth
+              renderGis()
+            }
+          })
+          observer.observe(container)
+        }
       } catch (cause) {
         if (!cancelled) {
           console.warn('Google Identity Services unavailable, falling back to OAuth redirect', cause)
@@ -111,8 +136,9 @@ export function OAuthButtons({
 
     return () => {
       cancelled = true
+      observer?.disconnect()
     }
-  }, [disabled, useGisFlow])
+  }, [disabled, nonceAttempt, useGisFlow])
 
   const handleOAuth = async () => {
     setGoogleLoading(true)
@@ -135,8 +161,8 @@ export function OAuthButtons({
           ref={gisContainerRef}
           className={
             disabled || googleLoading
-              ? 'pointer-events-none flex min-h-[44px] justify-center opacity-50'
-              : 'flex min-h-[44px] justify-center'
+              ? 'pointer-events-none flex min-h-[44px] w-full max-w-full justify-center overflow-hidden opacity-50'
+              : 'flex min-h-[44px] w-full max-w-full justify-center overflow-hidden'
           }
           aria-busy={googleLoading}
         />

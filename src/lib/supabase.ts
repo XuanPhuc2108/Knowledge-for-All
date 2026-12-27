@@ -21,7 +21,8 @@ function normalizeSupabaseUrl(raw: string | undefined): string | undefined {
 const SUPABASE_URL = normalizeSupabaseUrl(import.meta.env.VITE_SUPABASE_URL as string | undefined)
 const anonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim()
 const PUBLIC_APP_URL = ((import.meta.env.VITE_PUBLIC_APP_URL as string | undefined)?.trim() || 'https://booki-vn.vercel.app').replace(/\/+$/, '')
-export const GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim() || ''
+const DEFAULT_BOOKI_GOOGLE_CLIENT_ID = '917226218424-mpsrae1s3pe59llcb1icqosagg831hhp.apps.googleusercontent.com'
+export const GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim() || DEFAULT_BOOKI_GOOGLE_CLIENT_ID
 
 export const isSupabaseConfigured = !isLocalPreviewMode() && Boolean(SUPABASE_URL && anonKey)
 
