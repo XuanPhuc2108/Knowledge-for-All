@@ -199,6 +199,33 @@ export async function startOAuthSignIn(
   })
 }
 
+export async function generateGoogleNoncePair(): Promise<{ rawNonce: string; hashedNonce: string }> {
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  const rawNonce = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(rawNonce))
+  const hashedNonce = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return { rawNonce, hashedNonce }
+}
+
+export async function signInWithGoogleIdToken(
+  auth: Pick<SupabaseAuth, 'signInWithIdToken'>,
+  idToken: string,
+  rawNonce: string,
+) {
+  if (!idToken.trim()) {
+    throw new Error('Không nhận được mã xác thực từ Google.')
+  }
+  if (!rawNonce.trim()) {
+    throw new Error('Thiếu mã bảo mật phiên đăng nhập Google.')
+  }
+  return auth.signInWithIdToken({
+    provider: 'google',
+    token: idToken,
+    nonce: rawNonce,
+  })
+}
+
 export function isEmailConfirmationRequired(message: string): boolean {
   return /email not confirmed|email chưa xác nhận|xác nhận email/i.test(message)
 }

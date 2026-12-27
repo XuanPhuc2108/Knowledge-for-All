@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { BookOpen, Check, ChevronDown, Dices, Search, X } from 'lucide-react'
+import { BellRing, Bookmark, BookOpen, Check, ChevronDown, Dices, Search, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -14,6 +14,14 @@ import { useFavorites } from '../hooks/useFavorites'
 import { BOOK_CATEGORIES, RADIUS_OPTIONS } from '../lib/constants'
 import { getAdapter } from '../lib/dataAdapter'
 import { haversineDistance } from '../lib/geo'
+import {
+  hasSavableFilters,
+  loadSavedSearches,
+  markSavedSearchChecked,
+  removeSavedSearch,
+  saveSearchPreset,
+  type SavedSearch,
+} from '../lib/savedSearches'
 import { userFacingError } from '../lib/userFacingError'
 import { useToast } from '../hooks/useToast'
 import type { BookStatus, BookWithDistance, ExchangeType } from '../types/book'
@@ -103,6 +111,8 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
   const [publicBookCount, setPublicBookCount] = useState<number | null>(null)
   const [publicBookCountLoading, setPublicBookCountLoading] = useState(true)
   const [publicBookCountError, setPublicBookCountError] = useState(false)
+  const [savedSearches, setSavedSearches] = useState<SavedSearch[]>(() => loadSavedSearches(user?.id))
+  const [savedSearchMatchCounts, setSavedSearchMatchCounts] = useState<Record<string, number>>({})
   const publicBookCountRequestId = useRef(0)
   const sortNearby = searchParams.get('nearby') === '1'
   const radius = parseRadius(searchParams.get('radius'))
@@ -248,6 +258,77 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
       console.error('Unable to update a saved-book preference', cause)
       showToast(userFacingError(cause, 'Chưa thể cập nhật sách yêu thích. Vui lòng thử lại.'), 'error')
     }
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) setSavedSearches(loadSavedSearches(user?.id))
+    })
+    return () => { cancelled = true }
+  }, [user?.id])
+
+  useEffect(() => {
+    let cancelled = false
+    if (savedSearches.length === 0) {
+      queueMicrotask(() => {
+        if (!cancelled) setSavedSearchMatchCounts({})
+      })
+      return () => { cancelled = true }
+    }
+    void Promise.all(
+      savedSearches.slice(0, 4).map(async (preset) => {
+        try {
+          const matches = await getAdapter().getBooks(6, 0, {
+            search: preset.filters.query,
+            category: preset.filters.category,
+            exchangeType: preset.filters.exchangeType,
+            status: preset.filters.status,
+          })
+          const freshCount = matches.filter((book) => book.createdAt > preset.lastCheckedAt).length
+          return [preset.id, freshCount] as const
+        } catch {
+          return [preset.id, 0] as const
+        }
+      }),
+    ).then((entries) => {
+      if (!cancelled) setSavedSearchMatchCounts(Object.fromEntries(entries))
+    })
+    return () => { cancelled = true }
+  }, [savedSearches])
+
+  const handleSaveCurrentSearch = () => {
+    const currentFilters = {
+      query: search,
+      category: categoryFilter,
+      exchangeType: filter,
+      status: statusFilter,
+    }
+    const { items, added } = saveSearchPreset(user?.id, currentFilters)
+    setSavedSearches(items)
+    if (added) {
+      showToast('Đã lưu tìm kiếm. Bạn sẽ thấy thông báo khi có sách mới phù hợp.', 'success')
+    } else {
+      showToast('Tìm kiếm này đã có trong danh sách đã lưu.', 'info')
+    }
+  }
+
+  const applySavedSearch = (preset: SavedSearch) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current)
+      for (const key of ['q', 'type', 'status', 'category', 'nearby', 'radius', 'favorite']) next.delete(key)
+      if (preset.filters.query) next.set('q', preset.filters.query)
+      if (preset.filters.category !== 'all') next.set('category', preset.filters.category)
+      if (preset.filters.exchangeType !== 'all') next.set('type', preset.filters.exchangeType)
+      if (preset.filters.status !== 'all') next.set('status', preset.filters.status)
+      return next
+    }, { replace: true })
+    setSavedSearches(markSavedSearchChecked(user?.id, preset.id))
+    setSavedSearchMatchCounts((current) => ({ ...current, [preset.id]: 0 }))
+  }
+
+  const deleteSavedSearch = (id: string) => {
+    setSavedSearches(removeSavedSearch(user?.id, id))
   }
 
   const clearFilters = () => {
@@ -480,7 +561,7 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
         )}
       </div>
       {activeFilters.length > 0 && (
-        <div className="-mt-3 mb-5 flex flex-wrap gap-2" aria-label="Bộ lọc đang áp dụng">
+        <div className="-mt-3 mb-5 flex flex-wrap items-center gap-2" aria-label="Bộ lọc đang áp dụng">
           {activeFilters.map(({ label, clear }) => (
             <button
               key={label}
@@ -492,7 +573,62 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
               {label}<X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           ))}
+          {hasSavableFilters({ query: search, category: categoryFilter, exchangeType: filter, status: statusFilter }) && (
+            <button
+              type="button"
+              onClick={handleSaveCurrentSearch}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-glass/15 bg-[rgb(var(--color-interactive-surface)/.9)] px-3 text-xs font-semibold text-accent-yellow transition-colors hover:border-accent-yellow/40 hover:bg-accent-yellow/[0.08]"
+            >
+              <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+              Lưu tìm kiếm
+            </button>
+          )}
         </div>
+      )}
+
+      {savedSearches.length > 0 && (
+        <section className="glass-card mb-5 rounded-2xl p-3.5 sm:p-4" aria-label="Tìm kiếm đã lưu">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <p className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.12em] text-accent-yellow">
+              <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+              Tìm kiếm đã lưu
+            </p>
+            <span className="text-[11px] text-text-muted">Bấm để áp dụng nhanh</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {savedSearches.map((preset) => {
+              const newCount = savedSearchMatchCounts[preset.id] ?? 0
+              return (
+                <div
+                  key={preset.id}
+                  className="inline-flex items-center gap-1 rounded-full border border-glass/12 bg-[rgb(var(--color-interactive-surface)/.85)] pl-3 pr-1.5 py-1 text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => applySavedSearch(preset)}
+                    className="inline-flex items-center gap-1.5 font-medium text-text-primary transition-colors hover:text-accent-yellow"
+                  >
+                    <span>{preset.label}</span>
+                    {newCount > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-accent-yellow px-1.5 py-0.5 text-[10px] font-bold text-[rgb(var(--color-accent-contrast))]">
+                        <BellRing className="h-2.5 w-2.5" aria-hidden="true" />
+                        +{newCount} mới
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Xóa tìm kiếm đã lưu ${preset.label}`}
+                    onClick={() => deleteSavedSearch(preset.id)}
+                    className="grid h-6 w-6 place-items-center rounded-full text-text-muted transition-colors hover:bg-glass/10 hover:text-text-primary"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </section>
       )}
 
       {favoriteError && (
@@ -501,7 +637,22 @@ export function DashboardPage({ publicMode = false }: { publicMode?: boolean }) 
         </p>
       )}
       {loading ? (
-        <div className="flex justify-center py-20"><div className="h-10 w-10 animate-spin rounded-full border-2 border-accent-yellow border-t-transparent" /></div>
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3" role="status" aria-label="Đang tải danh sách sách">
+          {[0, 1, 2, 3, 4, 5].map((item) => (
+            <div key={item} className="glass-card overflow-hidden rounded-card">
+              <div className="aspect-[4/3] animate-pulse bg-[rgb(var(--color-interactive-surface)/.9)]" />
+              <div className="space-y-2.5 p-3">
+                <div className="h-4 w-3/4 animate-pulse rounded-md bg-[rgb(var(--color-interactive-surface)/.9)]" />
+                <div className="h-3 w-1/2 animate-pulse rounded-md bg-[rgb(var(--color-interactive-surface)/.75)]" />
+                <div className="flex gap-2 pt-1">
+                  <div className="h-6 w-16 animate-pulse rounded-full bg-[rgb(var(--color-interactive-surface)/.8)]" />
+                  <div className="h-6 w-14 animate-pulse rounded-full bg-[rgb(var(--color-interactive-surface)/.8)]" />
+                </div>
+                <div className="h-9 w-full animate-pulse rounded-lg bg-[rgb(var(--color-interactive-surface)/.85)]" />
+              </div>
+            </div>
+          ))}
+        </div>
       ) : error ? (
         <EmptyState title="Không thể tải danh sách sách" description={error} actionLabel="Thử lại" onAction={() => void refetch()} />
       ) : filtered.length === 0 ? (

@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { Eye, Heart, Mail, MapPin, MessageCircle, Phone } from 'lucide-react'
+import { Eye, Heart, MapPin, Phone } from 'lucide-react'
 import { CONDITION_LABELS, EXCHANGE_LABELS, STATUS_LABELS } from '../lib/constants'
 import { formatDistance } from '../lib/geo'
 import { ILLUSTRATIONS } from '../lib/images'
@@ -28,10 +28,12 @@ export function BookCard({
   onPreview,
   priority = false,
 }: BookCardProps) {
+  const hasDirectContact = Boolean(book.contactPhone || book.contactEmail || book.contactZaloUrl || book.contactMessengerUrl)
+
   return (
     <article
       className={clsx(
-        'glass-card book-card group overflow-hidden rounded-card transition-[border-color,box-shadow,transform] duration-200 ease-out lg:rounded-card-lg',
+        'glass-card book-card group flex flex-col overflow-hidden rounded-card transition-[border-color,box-shadow,transform] duration-200 ease-out lg:rounded-card-lg',
         'w-full',
       )}
     >
@@ -47,10 +49,10 @@ export function BookCard({
           compact={compact}
           priority={priority}
         />
-        <span className="absolute left-3 top-3 rounded-full border border-accent-yellow/20 bg-dark/80 px-3 py-1 text-xs font-semibold text-accent-yellow backdrop-blur-md">
+        <span className="absolute left-3 top-3 rounded-full border border-accent-yellow/30 bg-dark-secondary/90 px-3 py-1 text-xs font-semibold text-accent-yellow shadow-sm backdrop-blur-md">
           {EXCHANGE_LABELS[book.exchangeType]}
         </span>
-        <span className="absolute right-3 top-3 rounded-full bg-dark/70 px-2 py-1 text-xs text-text-primary backdrop-blur-sm">
+        <span className="absolute right-3 top-3 rounded-full border border-glass/10 bg-dark-secondary/85 px-2.5 py-1 text-xs font-medium text-text-primary shadow-sm backdrop-blur-sm">
           {STATUS_LABELS[book.status]}
         </span>
         {onPreview && (
@@ -59,7 +61,7 @@ export function BookCard({
             data-sound="open"
             aria-label={`Xem nhanh ${book.title}`}
             onClick={(event) => { event.stopPropagation(); onPreview() }}
-            className="absolute bottom-3 left-3 inline-flex min-h-11 items-center gap-1.5 rounded-full bg-dark/80 px-3 text-xs font-semibold text-text-primary shadow-lg backdrop-blur-sm transition-colors hover:bg-dark focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-yellow"
+            className="absolute bottom-3 left-3 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-glass/15 bg-dark-secondary/90 px-3 text-xs font-semibold text-text-primary shadow-lg backdrop-blur-sm transition-colors hover:bg-dark-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-yellow"
           >
             <Eye className="h-4 w-4" aria-hidden="true" />
             Xem nhanh
@@ -72,67 +74,48 @@ export function BookCard({
             aria-label={isFavorite ? 'Bỏ yêu thích' : 'Thêm vào yêu thích'}
             aria-pressed={isFavorite}
             onClick={(event) => { event.stopPropagation(); onFavorite() }}
-            className="absolute bottom-3 right-3 rounded-full bg-dark/75 p-2 text-text-primary backdrop-blur-sm transition-transform hover:scale-110 active:scale-95 hover:text-accent-rose focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-yellow"
+            className="absolute bottom-3 right-3 rounded-full border border-glass/15 bg-dark-secondary/90 p-2 text-text-primary shadow-sm backdrop-blur-sm transition-transform hover:scale-110 active:scale-95 hover:text-accent-rose focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-yellow"
           >
             <Heart className={`h-4 w-4 ${isFavorite ? 'animate-book-favorite-pop fill-accent-rose text-accent-rose' : ''}`} />
           </button>
         )}
       </div>
 
-      <div className={compact ? 'p-3' : 'p-4'}>
-        <h3 className={clsx('mb-1 line-clamp-2 font-bold text-text-primary', compact && 'text-sm')}>{book.title}</h3>
+      <div className={clsx('flex flex-1 flex-col', compact ? 'p-3' : 'p-4')}>
+        <h3 className={clsx('mb-1 line-clamp-2 font-bold leading-snug text-text-primary', compact && 'text-sm')}>{book.title}</h3>
         {book.author && (
-          <p className="mb-2 text-sm text-text-muted">{book.author}</p>
+          <p className="mb-2 line-clamp-1 text-sm text-text-muted">{book.author}</p>
         )}
-        <div className="mb-3 flex flex-wrap gap-2 text-xs">
+        <div className="mb-3 flex flex-wrap gap-1.5 text-xs">
           <span className="rounded-full bg-[rgb(var(--color-interactive-surface)/.9)] px-2.5 py-1 text-text-muted">{book.category}</span>
           <span className="rounded-full bg-[rgb(var(--color-interactive-surface)/.9)] px-2.5 py-1 text-text-muted">
             {CONDITION_LABELS[book.condition]}
           </span>
         </div>
-        <p className="mb-3 text-xs text-text-muted">
-          Người đăng: <span className="font-medium text-text-primary">{book.ownerName}</span>
-        </p>
-        {book.distanceMeters !== undefined && (
-          <p className="mb-3 flex items-center gap-1 text-xs text-accent-teal">
-            <MapPin className="h-3 w-3" />
-            {formatDistance(book.distanceMeters)}
-          </p>
-        )}
-        {!compact && (book.contactPhone || book.contactEmail || book.contactZaloUrl || book.contactMessengerUrl) && (
-          <div className="mb-3 space-y-1 rounded-xl border border-glass/10 bg-[rgb(var(--color-interactive-surface)/.65)] px-3 py-2 text-xs text-text-muted">
-            <p className="font-medium text-text-primary">Liên hệ người đăng</p>
-            {book.contactPhone && (
-              <a href={`tel:${book.contactPhone}`} className="flex items-center gap-1.5 hover:text-accent-yellow">
-                <Phone className="h-3 w-3" />
-                {book.contactPhone}
-              </a>
-            )}
-            {book.contactEmail && (
-              <a href={`mailto:${book.contactEmail}`} className="flex items-center gap-1.5 hover:text-accent-yellow">
-                <Mail className="h-3 w-3" />
-                {book.contactEmail}
-              </a>
-            )}
-            {book.contactZaloUrl && (
-              <a href={book.contactZaloUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 hover:text-accent-yellow">
-                <MessageCircle className="h-3 w-3" />
-                Zalo
-              </a>
-            )}
-            {book.contactMessengerUrl && (
-              <a href={book.contactMessengerUrl} target="_blank" rel="noreferrer" className="flex items-center gap-1.5 hover:text-accent-yellow">
-                <MessageCircle className="h-3 w-3" />
-                Messenger
-              </a>
+        <div className="mt-auto space-y-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
+            <span className="truncate">
+              Người đăng: <span className="font-medium text-text-primary">{book.ownerName}</span>
+            </span>
+            {!compact && hasDirectContact && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-accent-teal/10 px-2 py-0.5 text-[11px] font-medium text-accent-teal">
+                <Phone className="h-3 w-3" aria-hidden="true" />
+                Có liên hệ
+              </span>
             )}
           </div>
-        )}
-        {onAction && (
-          <Button variant="outline" size="sm" className="w-full focus-visible:ring-2" onClick={onAction}>
-            {actionLabel}
-          </Button>
-        )}
+          {book.distanceMeters !== undefined && (
+            <p className="flex items-center gap-1 text-xs text-accent-teal">
+              <MapPin className="h-3 w-3" aria-hidden="true" />
+              {formatDistance(book.distanceMeters)}
+            </p>
+          )}
+          {onAction && (
+            <Button variant="outline" size="sm" className="w-full focus-visible:ring-2" onClick={onAction}>
+              {actionLabel}
+            </Button>
+          )}
+        </div>
       </div>
     </article>
   )

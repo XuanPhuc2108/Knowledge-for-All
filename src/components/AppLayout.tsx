@@ -7,6 +7,7 @@ import { getAdapter } from '../lib/dataAdapter'
 import type { AppRole } from '../lib/dataAdapter'
 import { Navbar } from './Navbar'
 import { BookiAmbient } from './BookiAmbient'
+import { PageTransition } from './PageTransition'
 
 const SIDEBAR_LINKS = [
   { to: '/app', icon: Home, label: 'Khám phá' },
@@ -121,7 +122,9 @@ export function AppLayout() {
               </div>
             )}
           >
-            <Outlet context={{ role, roleError } satisfies AppLayoutContext} />
+            <PageTransition key={location.pathname}>
+              <Outlet context={{ role, roleError } satisfies AppLayoutContext} />
+            </PageTransition>
           </Suspense>
         </main>
       </div>

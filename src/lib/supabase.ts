@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { buildAuthRedirectUrl, startOAuthSignIn } from './authFlow'
+import { buildAuthRedirectUrl, signInWithGoogleIdToken, startOAuthSignIn } from './authFlow'
 import { isLocalPreviewMode } from './localPreview.ts'
 
 function normalizeSupabaseUrl(raw: string | undefined): string | undefined {
@@ -21,6 +21,7 @@ function normalizeSupabaseUrl(raw: string | undefined): string | undefined {
 const SUPABASE_URL = normalizeSupabaseUrl(import.meta.env.VITE_SUPABASE_URL as string | undefined)
 const anonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim()
 const PUBLIC_APP_URL = ((import.meta.env.VITE_PUBLIC_APP_URL as string | undefined)?.trim() || 'https://booki-vn.vercel.app').replace(/\/+$/, '')
+export const GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined)?.trim() || ''
 
 export const isSupabaseConfigured = !isLocalPreviewMode() && Boolean(SUPABASE_URL && anonKey)
 
@@ -64,6 +65,14 @@ export async function signInWithOAuthProvider(
     throw new Error('Tính năng đăng nhập hiện chưa sẵn sàng.')
   }
   return startOAuthSignIn(supabase.auth, provider, getAuthRedirectUrl(redirectPath))
+}
+
+export async function signInWithGoogleCredential(idToken: string, rawNonce: string) {
+  const supabase = getSupabaseClient()
+  if (!supabase) {
+    throw new Error('Tính năng đăng nhập hiện chưa sẵn sàng.')
+  }
+  return signInWithGoogleIdToken(supabase.auth, idToken, rawNonce)
 }
 
 export function getAuthRedirectUrl(path = '/') {

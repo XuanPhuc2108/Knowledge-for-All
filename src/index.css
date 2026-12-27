@@ -226,14 +226,43 @@
       linear-gradient(145deg, rgb(var(--color-glass) / 0.035), transparent 42%),
       rgb(var(--color-dark-secondary) / 0.92);
     border: 1px solid rgb(var(--color-glass) / 0.085);
-    box-shadow: 0 16px 42px rgb(0 0 0 / 0.11), inset 0 1px 0 rgb(var(--color-glass) / 0.035);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.09), inset 0 1px 0 rgb(var(--color-glass) / 0.035);
     backdrop-filter: blur(10px);
     border-radius: 1.25rem;
     transition: border-color 220ms ease, background-color 220ms ease, box-shadow 220ms ease;
   }
 
+  :root[data-theme='light'] .glass-card {
+    border-color: rgb(113 91 54 / 0.12);
+    box-shadow:
+      0 10px 28px rgb(76 58 28 / 0.065),
+      inset 0 1px 0 rgb(255 255 255 / 0.85);
+  }
+
   .glass-card:hover {
-    border-color: rgb(var(--color-glass) / 0.14);
+    border-color: rgb(var(--color-glass) / 0.16);
+  }
+
+  .book-card {
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.06);
+  }
+
+  .book-card:hover {
+    transform: translateY(-2px);
+    border-color: rgb(var(--color-accent) / 0.28);
+    box-shadow: 0 18px 38px rgb(0 0 0 / 0.11);
+  }
+
+  :root[data-theme='light'] .book-card:hover {
+    box-shadow:
+      0 18px 38px rgb(76 58 28 / 0.11),
+      0 0 0 1px rgb(var(--color-accent) / 0.18);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .book-card:hover {
+      transform: none;
+    }
   }
 
   .settings-panel {

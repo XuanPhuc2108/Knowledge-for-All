@@ -14,6 +14,7 @@ import { useToast } from '../hooks/useToast'
 import { getAdapter, getAdapterMode } from '../lib/dataAdapter'
 import { CONDITION_LABELS, EXCHANGE_LABELS, STATUS_LABELS } from '../lib/constants'
 import { formatDistance, haversineDistance } from '../lib/geo'
+import { rankSimilarBooks } from '../lib/relatedBooks'
 import { localBorrowingStore } from '../lib/localBorrowing'
 import { safeErrorMetadata, userFacingError } from '../lib/userFacingError'
 import { classifyBookCoverLuminance, readBookCoverLuminance, type BookCoverTone } from '../lib/bookAmbient.ts'
@@ -108,9 +109,13 @@ export function BookDetailsPage({ publicMode = false }: { publicMode?: boolean }
   useEffect(() => {
     if (!displayedBook) return
     let cancelled = false
-    void getAdapter().getRelatedBooks(displayedBook.category, displayedBook.id, 4)
-      .then((related) => {
-        if (!cancelled) setRelatedBooks(related)
+    void Promise.all([
+      getAdapter().getRelatedBooks(displayedBook.category, displayedBook.id, 8),
+      getAdapter().getBooks(12, 0, { status: 'available' }),
+    ])
+      .then(([sameCategory, recentAvailable]) => {
+        if (cancelled) return
+        setRelatedBooks(rankSimilarBooks(displayedBook, [...sameCategory, ...recentAvailable], 4))
       })
       .catch((cause: unknown) => {
         console.warn('Unable to load related public book listings', cause)

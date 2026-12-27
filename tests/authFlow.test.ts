@@ -4,6 +4,7 @@ import {
   buildMinimalProfilePayload,
   buildAuthRedirectUrl,
   completeEmailOtpVerification,
+  generateGoogleNoncePair,
   getOtpResendCooldownRemaining,
   getOAuthDisplayName,
   getSafeAuthRedirectPath,
@@ -14,6 +15,7 @@ import {
   OTP_RESEND_COOLDOWN_SECONDS,
   sendEmailOtp,
   sendPasswordResetEmail,
+  signInWithGoogleIdToken,
   startOAuthSignIn,
   verifyEmailOtp,
 } from '../src/lib/authFlow.ts'
@@ -321,4 +323,27 @@ test('local fallback strips legacy password hashes and does not authenticate pas
     if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage)
     else Reflect.deleteProperty(globalThis, 'localStorage')
   }
+})
+
+test('Google Identity Services nonce pair hashes raw nonce and passes raw nonce to signInWithIdToken', async () => {
+  const { rawNonce, hashedNonce } = await generateGoogleNoncePair()
+  assert.match(rawNonce, /^[0-9a-f]{32}$/)
+  assert.match(hashedNonce, /^[0-9a-f]{64}$/)
+  assert.notEqual(rawNonce, hashedNonce)
+
+  let captured: { provider: string; token: string; nonce?: string } | null = null
+  const auth = {
+    async signInWithIdToken(params: { provider: 'google'; token: string; nonce?: string }) {
+      captured = params
+      return { data: { user: null, session: null }, error: null }
+    },
+  }
+  await signInWithGoogleIdToken(auth as never, 'fake-jwt-credential', rawNonce)
+  assert.deepEqual(captured, {
+    provider: 'google',
+    token: 'fake-jwt-credential',
+    nonce: rawNonce,
+  })
+  await assert.rejects(signInWithGoogleIdToken(auth as never, '', rawNonce), /Không nhận được mã xác thực/)
+  await assert.rejects(signInWithGoogleIdToken(auth as never, 'tok', ''), /Thiếu mã bảo mật/)
 })

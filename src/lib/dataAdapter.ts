@@ -1259,7 +1259,7 @@ const supabaseAdapter: DataAdapter = {
     const [booksResult, profilesResult, chatsResult] = await Promise.all([
       supabase.from('public_books').select('id, title, exchange_type, status').in('id', bookIds),
       supabase.from('public_profiles').select('id, full_name').in('id', participantIds),
-      supabase.from('chats').select('id, book_id, owner_id, requester_id').in('book_id', bookIds),
+      supabase.from('chats').select('id, book_id, owner_id, requester_id').or(`requester_id.eq.${userId},owner_id.eq.${userId}`),
     ])
     if (booksResult.error) throw toSupabaseError(booksResult.error)
     if (profilesResult.error) throw toSupabaseError(profilesResult.error)
@@ -1268,6 +1268,10 @@ const supabaseAdapter: DataAdapter = {
     const namesById = new Map((profilesResult.data ?? []).map((profile) => [profile.id, profile.full_name]))
     const chatsByParticipant = new Map((chatsResult.data ?? []).map((chat) => [
       `${chat.book_id}:${chat.owner_id}:${chat.requester_id}`,
+      chat.id,
+    ]))
+    const chatsByPair = new Map((chatsResult.data ?? []).map((chat) => [
+      `${chat.owner_id}:${chat.requester_id}`,
       chat.id,
     ]))
     return rows.map((row) => {
@@ -1284,7 +1288,8 @@ const supabaseAdapter: DataAdapter = {
         ownerCompletedAt: row.owner_completed_at ?? undefined,
         requesterCompletedAt: row.requester_completed_at ?? undefined,
         completedAt: row.completed_at ?? undefined,
-        chatId: chatsByParticipant.get(`${row.book_id}:${row.owner_id}:${row.requester_id}`),
+        chatId: chatsByParticipant.get(`${row.book_id}:${row.owner_id}:${row.requester_id}`)
+          ?? chatsByPair.get(`${row.owner_id}:${row.requester_id}`),
         bookTitle: book?.title ?? 'Bài đăng không còn tồn tại',
         offeredBookTitle: row.offered_book_id ? booksById.get(row.offered_book_id)?.title : undefined,
         exchangeType: book?.exchange_type,

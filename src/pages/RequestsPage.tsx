@@ -36,6 +36,7 @@ export function RequestsPage() {
   const [counterofferBookId, setCounterofferBookId] = useState('')
   const [reviewTarget, setReviewTarget] = useState<ExchangeRequest | null>(null)
   const [reviewSaving, setReviewSaving] = useState(false)
+  const [requestFilter, setRequestFilter] = useState<'all' | 'incoming' | 'outgoing' | 'active' | 'completed'>('all')
   const isSupabase = getAdapterMode() === 'supabase'
   const userId = user?.id
 
@@ -91,6 +92,18 @@ export function RequestsPage() {
     active: requests.filter((request) => request.status === 'accepted').length,
     completed: requests.filter((request) => request.status === 'completed').length,
   }), [requests, user?.id])
+
+  const visibleRequests = useMemo(() => {
+    if (requestFilter === 'incoming') {
+      return requests.filter((request) => request.ownerId === user?.id && ['pending', 'counteroffer'].includes(request.status))
+    }
+    if (requestFilter === 'outgoing') {
+      return requests.filter((request) => request.requesterId === user?.id && ['pending', 'counteroffer'].includes(request.status))
+    }
+    if (requestFilter === 'active') return requests.filter((request) => request.status === 'accepted')
+    if (requestFilter === 'completed') return requests.filter((request) => request.status === 'completed')
+    return requests
+  }, [requestFilter, requests, user?.id])
 
   const runAction = async (
     request: ExchangeRequest,
@@ -203,8 +216,36 @@ export function RequestsPage() {
           onAction={() => navigate('/app')}
         />
       ) : (
-        <div className="space-y-3">
-          {requests.map((request) => {
+        <div className="space-y-4">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc lời nhắn">
+            {([
+              ['all', `Tất cả (${requests.length})`],
+              ['incoming', 'Đang chờ bạn'],
+              ['outgoing', 'Bạn đã gửi'],
+              ['active', 'Đang kết nối'],
+              ['completed', 'Đã hoàn tất'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={requestFilter === key}
+                onClick={() => setRequestFilter(key)}
+                className="filter-chip rounded-full px-3.5 py-1.5 text-xs font-semibold"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {visibleRequests.length === 0 ? (
+            <EmptyState
+              title="Không có lời đề nghị nào trong mục này"
+              description="Thử chuyển sang mục Tất cả để xem toàn bộ lịch sử kết nối của bạn."
+              actionLabel="Xem tất cả"
+              onAction={() => setRequestFilter('all')}
+            />
+          ) : (
+            <div className="space-y-3">
+              {visibleRequests.map((request) => {
             const isOwner = request.ownerId === user.id
             const ownCompletion = isOwner ? request.ownerCompletedAt : request.requesterCompletedAt
             const otherCompletion = isOwner ? request.requesterCompletedAt : request.ownerCompletedAt
@@ -353,6 +394,8 @@ export function RequestsPage() {
               </article>
             )
           })}
+            </div>
+          )}
         </div>
       )}
     </div>
