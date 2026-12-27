@@ -132,7 +132,11 @@ export function LoginPage({ mode = 'login' }: { mode?: 'login' | 'register' } = 
         if (!cancelled) setCheckingSession(false)
       }
     })()
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      sessionCheckStarted.current = false
+      setCheckingSession(false)
+    }
   }, [authLoading, callbackError, completeProfile, from, navigate, user])
 
   useEffect(() => {
